@@ -1183,7 +1183,7 @@ export default function PrintPlanning() {
       if (d.ghost) { d.ghost.style.left = `${x - d.dx}px`; d.ghost.style.top = `${y - d.dy}px`; }
       // A long board is crossed mid-drag by pushing the page at its edges.
       // (On the iPhone Duo the phone column is the scroller, not the page.)
-      const col = document.querySelector('.ci-phone-scroller');
+      const col = document.querySelector('.ci-app-scroller');
       const pane = col && col.scrollHeight > col.clientHeight ? col : window;
       if (y < 80) pane.scrollBy(0, -14);
       else if (y > window.innerHeight - 80) pane.scrollBy(0, 14);

@@ -1093,17 +1093,19 @@ span[aria-busy="true"] {
    scrolling page (seen on the device 29 Nov, never in a desktop browser).
    Pureflix never scrolls its page — its <main> scrolls inside a screen-high
    shell — and its bar has never moved. Same here, Duo only: the page is held
-   at the screen's height, and the phone column (.ci-phone-scroller,
-   AppLayout) scrolls instead. The fixed bar then has nothing to drift with;
+   at the screen's height, and the content column (.ci-app-scroller,
+   AppLayout: the phone column, and the column beside the tablet icon rail
+   on the unfolded screen, whose fixed rail rode up the same way) scrolls
+   instead. The fixed bar then has nothing to drift with;
    the sticky top bar sticks inside the column exactly as it did in the page. */
-html.ci-duo:has(.ci-phone-scroller),
-html.ci-duo:has(.ci-phone-scroller) body {
+html.ci-duo:has(.ci-app-scroller),
+html.ci-duo:has(.ci-app-scroller) body {
   height: 100%;
   overflow: hidden;
   overscroll-behavior: none;
 }
-html.ci-duo:has(.ci-phone-scroller) body { min-height: 0; }
-html.ci-duo .ci-phone-scroller {
+html.ci-duo:has(.ci-app-scroller) body { min-height: 0; }
+html.ci-duo .ci-app-scroller {
   height: 100vh;
   height: 100dvh;
   overflow-x: hidden;

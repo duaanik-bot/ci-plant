@@ -180,10 +180,10 @@ export default function TopBar({
     if (!touchShell) return;
     const limit = dock ? 6 : 96;
     // On the iPhone Duo the phone column scrolls instead of the page
-    // (.ci-phone-scroller, index.css) — read whichever moved. Capture, because
+    // (.ci-app-scroller, index.css) — read whichever moved. Capture, because
     // an element's scroll event never bubbles to the window.
     const onScroll = () => {
-      const col = document.querySelector('.ci-phone-scroller');
+      const col = document.querySelector('.ci-app-scroller');
       setScrolled(Math.max(window.scrollY, col ? col.scrollTop : 0) > limit);
     };
     onScroll();
