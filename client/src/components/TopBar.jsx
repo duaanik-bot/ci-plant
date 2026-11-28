@@ -179,10 +179,16 @@ export default function TopBar({
   useEffect(() => {
     if (!touchShell) return;
     const limit = dock ? 6 : 96;
-    const onScroll = () => setScrolled(window.scrollY > limit);
+    // On the iPhone Duo the phone column scrolls instead of the page
+    // (.ci-phone-scroller, index.css) — read whichever moved. Capture, because
+    // an element's scroll event never bubbles to the window.
+    const onScroll = () => {
+      const col = document.querySelector('.ci-phone-scroller');
+      setScrolled(Math.max(window.scrollY, col ? col.scrollTop : 0) > limit);
+    };
     onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+    return () => window.removeEventListener('scroll', onScroll, { capture: true });
   }, [touchShell, dock]);
 
   // Close the account menu on an outside click or Escape — the same two exits

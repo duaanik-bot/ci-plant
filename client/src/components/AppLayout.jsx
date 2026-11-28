@@ -1060,7 +1060,12 @@ export default function AppLayout() {
     return (
       <div className="flex min-h-screen">
         <EdgeGlass />
-        <div className="min-w-0 flex-1">
+        {/* ci-phone-scroller: on the iPhone Duo only (index.css, html.ci-duo)
+            this column is the scroller and the page itself never scrolls —
+            the Pureflix shell. iOS let the fixed tab bar ride up the folded
+            screen with a scrolling page; with nothing to scroll, it can't.
+            Everywhere else the class does nothing. */}
+        <div className="ci-phone-scroller min-w-0 flex-1">
           <TopBar
             touchShell
             dock

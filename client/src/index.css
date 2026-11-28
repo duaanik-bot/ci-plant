@@ -1088,6 +1088,30 @@ span[aria-busy="true"] {
   }
 }
 
+/* ═══ iPhone Duo phone shell — the page never scrolls ══════════════════════════
+   On the folded Duo, iOS let the fixed tab bar ride up the screen with the
+   scrolling page (seen on the device 29 Nov, never in a desktop browser).
+   Pureflix never scrolls its page — its <main> scrolls inside a screen-high
+   shell — and its bar has never moved. Same here, Duo only: the page is held
+   at the screen's height, and the phone column (.ci-phone-scroller,
+   AppLayout) scrolls instead. The fixed bar then has nothing to drift with;
+   the sticky top bar sticks inside the column exactly as it did in the page. */
+html.ci-duo:has(.ci-phone-scroller),
+html.ci-duo:has(.ci-phone-scroller) body {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html.ci-duo:has(.ci-phone-scroller) body { min-height: 0; }
+html.ci-duo .ci-phone-scroller {
+  height: 100vh;
+  height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
 /* ═══ iPhone Duo — the clock column is liquid glass ═══════════════════════════
    On the Duo the app draws under iOS's clock (black-translucent, set in
    index.html, as Pureflix does), so the clock column — right of the folded

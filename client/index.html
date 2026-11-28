@@ -56,7 +56,12 @@
         try {
           if (!(window.matchMedia && matchMedia('(pointer: coarse)').matches)) return;
           var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
-          if (a >= 450 && a < 744 && b < 1024) document.getElementById('ci-status-bar-style').setAttribute('content', 'black-translucent');
+          // Same rule as the html.ci-duo mark above, including its window
+          // fallback: in the reduced folded mode iOS may report the 382-wide
+          // app window as the screen, and the first version of this check
+          // missed exactly that case, so the clock column stayed iOS's white.
+          var w = Math.min(innerWidth, innerHeight), h = Math.max(innerWidth, innerHeight);
+          if ((a >= 450 && a < 744 && b < 1024) || (w >= 377 && w <= 388 && h >= 640 && h <= 720)) document.getElementById('ci-status-bar-style').setAttribute('content', 'black-translucent');
         } catch (e) {}
       })();
     </script>

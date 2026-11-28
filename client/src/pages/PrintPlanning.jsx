@@ -1182,8 +1182,11 @@ export default function PrintPlanning() {
     const track = (x, y) => {
       if (d.ghost) { d.ghost.style.left = `${x - d.dx}px`; d.ghost.style.top = `${y - d.dy}px`; }
       // A long board is crossed mid-drag by pushing the page at its edges.
-      if (y < 80) window.scrollBy(0, -14);
-      else if (y > window.innerHeight - 80) window.scrollBy(0, 14);
+      // (On the iPhone Duo the phone column is the scroller, not the page.)
+      const col = document.querySelector('.ci-phone-scroller');
+      const pane = col && col.scrollHeight > col.clientHeight ? col : window;
+      if (y < 80) pane.scrollBy(0, -14);
+      else if (y > window.innerHeight - 80) pane.scrollBy(0, 14);
       const els = document.elementsFromPoint(x, y);
       // The expanded press table floats over the board — while it is open,
       // only ITS lanes and rows may catch a drop; elementsFromPoint would
