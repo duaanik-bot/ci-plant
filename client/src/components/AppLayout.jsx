@@ -939,6 +939,18 @@ function TabletRail({ groups, floorTotal }) {
   );
 }
 
+// iPhone Duo: liquid glass behind iOS's clock column (left or right edge),
+// so the clock sits on the app's own glass. Hidden, and zero wide, off the
+// Duo — index.css, html.ci-duo. Rendered by every layout branch below.
+function EdgeGlass() {
+  return (
+    <>
+      <div data-ci-chrome aria-hidden="true" className="ci-edge-glass ci-edge-glass-l no-print pointer-events-none fixed inset-y-0 left-0 z-[60]" />
+      <div data-ci-chrome aria-hidden="true" className="ci-edge-glass ci-edge-glass-r no-print pointer-events-none fixed inset-y-0 right-0 z-[60]" />
+    </>
+  );
+}
+
 export default function AppLayout() {
   const nav = useNavigate();
   const location = useLocation();
@@ -1034,6 +1046,7 @@ export default function AppLayout() {
   if (tier === 'phone') {
     return (
       <div className="flex min-h-screen">
+        <EdgeGlass />
         <div className="min-w-0 flex-1">
           <TopBar
             touchShell
@@ -1060,6 +1073,7 @@ export default function AppLayout() {
   if (tier === 'tabp' || tier === 'tabl') {
     return (
       <div className="flex min-h-screen">
+        <EdgeGlass />
         <TabletRail groups={groups} floorTotal={floorTotal} />
         {mobileOpen && (
           <div data-ci-overlay className="no-print fixed inset-0 z-50">
@@ -1144,6 +1158,7 @@ export default function AppLayout() {
 
   return (
     <div className="flex min-h-screen">
+      <EdgeGlass />
       {/* Desktop sidebar — floating glass rail, slides away when collapsed */}
       {/* Hidden state is pop-dominant: shrunk to 0.6 at the left edge (origin-left)
           with only enough translate to clear the viewport — so revealing reads as

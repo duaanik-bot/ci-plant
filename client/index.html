@@ -44,7 +44,22 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Colour Impressions" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" id="ci-status-bar-style" />
+    <!-- iPhone Duo only: the Pureflix approach. With `default`, iOS paints its
+         own solid white column for the clock beside the folded screen's app.
+         `black-translucent` lets the app draw under that column, so the clock
+         sits on the app's own liquid glass (index.css, html.ci-duo). Decided
+         from the SCREEN, so every other iPhone keeps `default` and its clock
+         strip is unchanged. -->
+    <script>
+      (function () {
+        try {
+          if (!(window.matchMedia && matchMedia('(pointer: coarse)').matches)) return;
+          var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+          if (a >= 450 && a < 744 && b < 1024) document.getElementById('ci-status-bar-style').setAttribute('content', 'black-translucent');
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- STALE-BUILD RECOVERY — must stay ABOVE the tags Vite injects below, so
          the listener is attached before the stylesheet and the app module start

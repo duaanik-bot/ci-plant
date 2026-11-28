@@ -899,7 +899,14 @@ span[aria-busy="true"] {
     overflow-x: visible;
     scroll-snap-type: none;
   }
-  .ci-kpi-rail > * { min-width: 0; max-width: none; }
+  .ci-kpi-rail > * { min-width: 0; max-width: none; container-type: inline-size; }
+  /* A figure as long as "₹1,73,33,940" is wider than a half-width card —
+     more so once the clock column takes 84px of the folded screen — so the
+     figure scales to its card (14% of the card width lets
+     12 tabular glyphs) and never runs into its neighbour. */
+  .ci-kpi-rail .ci-kpi-value { white-space: nowrap; }
+  .ci-kpi-rail .ci-kpi-value.text-3xl { font-size: min(1.875rem, 14cqi); }
+  .ci-kpi-rail .ci-kpi-value.text-xl { font-size: min(1.25rem, 14cqi); }
 }
 
 /* A phone toolbar that swipes (.ci-swipe-band) WRAPS instead once there is
@@ -1079,6 +1086,39 @@ span[aria-busy="true"] {
       inset 0 1px 0 rgba(255, 255, 255, 0.70),
       0 -0.5px 0 rgba(58, 74, 102, 0.10);
   }
+}
+
+/* ═══ iPhone Duo — the clock column is liquid glass ═══════════════════════════
+   On the Duo the app draws under iOS's clock (black-translucent, set in
+   index.html, as Pureflix does), so the clock column — right of the folded
+   screen, beside the unfolded screen held sideways, or wherever iOS puts it —
+   is an app edge. Each edge strip (two always-mounted elements in AppLayout) is the same clear glass as the bars, with a
+   lit rim where it meets the content, so clock, bars and page read as one
+   surface. The strip is only as wide as iOS's own inset, so nothing is covered
+   on any edge without one; pointer-events pass through. Duo only. */
+.ci-edge-glass { display: none; }
+html.ci-duo .ci-edge-glass {
+  display: block;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0.16) 100%);
+  backdrop-filter: blur(16px) saturate(200%) brightness(1.04);
+  -webkit-backdrop-filter: blur(16px) saturate(200%) brightness(1.04);
+}
+html.ci-duo .ci-edge-glass-r {
+  width: env(safe-area-inset-right, 0px);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.70), -0.5px 0 0 rgba(58, 74, 102, 0.10);
+}
+html.ci-duo .ci-edge-glass-l {
+  width: env(safe-area-inset-left, 0px);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.70), 0.5px 0 0 rgba(58, 74, 102, 0.10);
+}
+
+/* A from–to pair of date fields sits in one row that cannot shrink: each
+   field keeps the browser's ~178px intrinsic width, so the pair overran the
+   folded screen once iOS's clock column took 84px of it. On the Duo the fields
+   may shrink and the row wraps instead. */
+@media ((pointer: coarse) and (min-width: 450px) and (max-width: 743.98px) and (min-height: 380px) and (max-aspect-ratio: 7/4)), ((pointer: coarse) and (orientation: landscape) and (min-width: 744px) and (max-width: 1023.98px) and (min-height: 450px)) {
+  main .flex:has(> input[type=date]) { min-width: 0; max-width: 100%; flex-wrap: wrap; }
+  main .flex > input[type=date] { min-width: 0; flex: 1 1 8rem; }
 }
 
 /* ═══ iPhone Duo — nothing runs past the screen edge ════════════════════════
