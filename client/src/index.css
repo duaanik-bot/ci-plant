@@ -1046,6 +1046,41 @@ span[aria-busy="true"] {
   }
 }
 
+/* ═══ iPhone Duo folded, home-screen app — the same glass ═════════════════════
+   On the real device the folded screen's app window is ~382 x 678 (iOS keeps
+   the last 84 px for its clock column), under the 450 the block above needs.
+   html.ci-duo is set from the SCREEN size in index.html, which only the Duo
+   has, so this repeats the bar look for that narrow window. The rest of the
+   layout stays the phone layout, which is the right fit at 382 px. */
+@media (pointer: coarse) and (max-width: 449.98px) {
+  html.ci-duo { --ci-bar-material: linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0.16) 100%); }
+  html.ci-duo .ci-topdock.ci-topdock, html.ci-duo .ci-dock.ci-dock {
+    background: var(--ci-bar-material);
+    backdrop-filter: blur(16px) saturate(200%) brightness(1.04);
+    -webkit-backdrop-filter: blur(16px) saturate(200%) brightness(1.04);
+    border-color: transparent;
+  }
+  html.ci-duo .ci-topdock.ci-topdock:not(.ci-topdock-scrolled) {
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  html.ci-duo { background-color: #E9EDF6; color-scheme: light only; }
+  html.ci-duo body { min-height: 100lvh; background-color: #E9EDF6; }
+  html.ci-duo main .min-w-0 { overflow-wrap: anywhere; }
+  html.ci-duo .ci-topdock.ci-topdock { box-shadow: none; }
+  html.ci-duo .ci-topdock.ci-topdock-scrolled {
+    box-shadow:
+      inset 0 -1px 0 rgba(255, 255, 255, 0.70),
+      0 0.5px 0 rgba(58, 74, 102, 0.10);
+  }
+  html.ci-duo .ci-dock.ci-dock {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.70),
+      0 -0.5px 0 rgba(58, 74, 102, 0.10);
+  }
+}
+
 /* ═══ iPhone Duo — nothing runs past the screen edge ════════════════════════
    Rows that are as wide as everything in them — a shrink-0 filter group or
    rail (Status Sheet's stages, Printing's colour rail), a page header's

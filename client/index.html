@@ -6,6 +6,31 @@
          zones; the CSS safe-area vars then pad content back out of them. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Colour Impressions</title>
+    <!-- iPhone Duo mark. On the real folded screen (466 x 678) iOS gives a
+         home-screen app only ~382 px of width and puts its clock in a column
+         on the right, so the width-based Duo media queries (450+) never match
+         there. The SCREEN still says Duo: touch, shorter side 450-743, longer
+         side under 1024. Every regular iPhone is under 450 on its short side
+         and every iPad is 744+, so only the Duo gets html.ci-duo. A 377-388 x
+         640-720 touch window (the folded Duo's app window; no iPhone has that
+         width) is accepted too, in case iOS reports the window as the screen. -->
+    <script>
+      (function () {
+        try {
+          var d = document.documentElement;
+          var mark = function () {
+            var coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
+            var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+            var w = Math.min(innerWidth, innerHeight), h = Math.max(innerWidth, innerHeight);
+            var duo = coarse && ((a >= 450 && a < 744 && b < 1024) || (w >= 377 && w <= 388 && h >= 640 && h <= 720));
+            d.classList.toggle('ci-duo', !!duo);
+          };
+          mark();
+          addEventListener('resize', mark);
+          addEventListener('orientationchange', mark);
+        } catch (e) {}
+      })();
+    </script>
 
     <!-- App icon + install metadata. Assets live in client/public, so Vite copies
          them to the dist root and Vercel serves them ahead of the SPA rewrite. -->
