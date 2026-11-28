@@ -7,6 +7,7 @@ import { squash, matchesTerm } from '../lib/searchKey.js';
 import { isCardTier, isTouchTier, useTier } from '../lib/tier.js';
 import { odDays, odExport, odTone, OD_BANDS } from '../lib/odDays.js';
 import { createBusyGuard } from '../lib/busyClick.js';
+import { PILL_UNPLACED, slidingPillPlace, slidingPillStyle } from '../lib/slidingPill.js';
 
 // One press at a time (lib/busyClick.js): a press whose handler returns a
 // promise leaves the control busy until it settles, and a press while busy does
@@ -194,6 +195,9 @@ export function SearchableSelect({
   name,
   required,
   renderOption,
+  // Optional: told what a person types to search (and '' when the field opens), for a caller that finds the options on its server
+  // (General Accounting's item picker). The menu still filters what it holds as before.
+  onQuery,
   ...props
 }) {
   // `data-search` is a data channel, not an attribute: these <option> elements are
@@ -298,7 +302,7 @@ export function SearchableSelect({
         <button
           type="button"
           disabled={disabled}
-          onClick={() => { setQuery(''); setOpen(true); }}
+          onClick={() => { setQuery(''); setOpen(true); onQuery?.(''); }}
           className={`${inputCls} flex h-11 items-center justify-between gap-2 text-left ${className}`}
         >
           <span className={`min-w-0 flex-1 truncate ${selected ? '' : 'text-[#86868B]'}`}>
@@ -332,7 +336,7 @@ export function SearchableSelect({
                   value={query}
                   placeholder={displayPlaceholder}
                   autoComplete="off"
-                  onChange={e => { setQuery(e.target.value); setActive(0); }}
+                  onChange={e => { setQuery(e.target.value); setActive(0); onQuery?.(e.target.value); }}
                 />
               </div>
               <div className="flex-1 overflow-y-auto overscroll-contain px-1.5 pb-2" style={{ paddingBottom: 'max(0.5rem, var(--sab))' }}>
@@ -368,8 +372,8 @@ export function SearchableSelect({
         // picklist of one until the caret is cleared by hand. The stored value
         // is untouched (no emit) and the close handler restores the label, so
         // this only ever changes what the OPEN menu offers.
-        onFocus={() => { setQuery(''); setOpen(true); setActive(0); }}
-        onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0); }}
+        onFocus={() => { setQuery(''); setOpen(true); setActive(0); onQuery?.(''); }}
+        onChange={e => { setQuery(e.target.value); setOpen(true); setActive(0); onQuery?.(e.target.value); }}
         onBlur={() => window.setTimeout(() => { if (!open) setQuery(selected?.label || ''); }, 150)}
         onKeyDown={e => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setActive(i => Math.min(i + 1, Math.max(filtered.length - 1, 0))); }
@@ -2025,7 +2029,7 @@ export function Tabs({ tabs, active, onChange }) {
 const GT_ACTIVE =
   'bg-gradient-to-b from-[#2E95FF] to-[#0071F0] text-white ' +
   'shadow-[0_8px_20px_rgba(0,122,255,0.38),inset_0_1px_0_rgba(255,255,255,0.45),inset_0_-1px_0_rgba(0,83,173,0.35)]';
-const GT_IDLE =
+export const GT_IDLE =
   'text-[#515154] hover:bg-white/55 hover:text-[#1D1D1F] hover:backdrop-blur-md hover:ring-1 hover:ring-white/60 ' +
   'hover:shadow-[0_5px_14px_-5px_rgba(29,29,31,0.16),inset_0_1px_0_rgba(255,255,255,1),inset_0_-1px_1px_rgba(66,88,120,0.06)]';
 // Only the ends with hidden content fade, so a rail scrolled hard right keeps a
@@ -2033,10 +2037,62 @@ const GT_IDLE =
 const EDGE_FADE = ({ l, r }) =>
   `linear-gradient(to right, transparent 0, #000 ${l ? '28px' : '0px'}, #000 calc(100% - ${r ? '28px' : '0px'}), transparent 100%)`;
 
+// One highlight that slides under the active tab. The rail must be
+// position: relative: the active button's offsets are read against it.
+// `active` is the key of the tab lit now: the pill slides only when it changed
+// since the pill was last placed (lib/slidingPill.js slidingPillPlace). Any
+// other re-measure puts it in place at once. `extra` (what else decides the
+// layout, as the caller sees it) is not read: every render re-measures.
+export function useSlidingPill(railRef, active, extra = '') {
+  const activeRef = useRef(null);
+  const [place, setPlace] = useState(PILL_UNPLACED);
+  const roRef = useRef(null);
+  const watched = useRef(new Set());
+  const measure = () => {
+    const el = activeRef.current;
+    const box = el ? { left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight } : null;
+    setPlace(p => slidingPillPlace(p, box, active));
+  };
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
+  // After every render (badges and labels arrive with data), re-measure; the
+  // rule answers the same placement when nothing moved, which keeps it cheap.
+  useLayoutEffect(() => {
+    measure();
+    // Keep a ResizeObserver on every tab: a tab that widens shifts the later
+    // ones while the rail's own box stays put, so observing the rail is not enough.
+    const ro = roRef.current, rail = railRef.current;
+    if (!ro || !rail) return;
+    const now = new Set(railRef.current.querySelectorAll('button'));
+    now.forEach(b => { if (!watched.current.has(b)) ro.observe(b); });
+    watched.current.forEach(b => { if (!now.has(b)) ro.unobserve(b); });
+    watched.current = now;
+  });
+  useEffect(() => {
+    const rail = railRef.current;
+    const bump = () => measureRef.current();
+    let ro = null;
+    if (rail && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(bump);
+      ro.observe(rail);
+      roRef.current = ro;
+      rail.querySelectorAll('button').forEach(b => { ro.observe(b); watched.current.add(b); });
+    }
+    if (typeof document !== 'undefined' && document.fonts && document.fonts.ready) document.fonts.ready.then(bump);
+    return () => { if (ro) ro.disconnect(); roRef.current = null; watched.current = new Set(); };
+  }, [railRef]);
+  return { activeRef, style: slidingPillStyle(place.box, { animate: place.animate }) };
+}
+
+export function SlidingPill({ style }) {
+  return <span aria-hidden style={style}
+    className={`pointer-events-none absolute left-0 top-0 z-0 rounded-full ${GT_ACTIVE}`} />;
+}
+
 export function GroupedTabs({ groups, active, onChange, className = '' }) {
   const shown = groups.filter(g => g.items.length);
   const railRef = useRef(null);
-  const activeRef = useRef(null);
+  const pill = useSlidingPill(railRef, active);
   // Which ends have content hidden past them. Drives a soft fade at that edge, so
   // a rail too wide for the column reads as "there is more, scroll" instead of a
   // pill sliced off by a hard border. Desktop fits, so usually neither is set.
@@ -2063,9 +2119,9 @@ export function GroupedTabs({ groups, active, onChange, className = '' }) {
   // scrollIntoView, which would also scroll every ancestor and jump the page.
   // No-ops when the pill is already visible, so desktop never moves.
   useEffect(() => {
-    const rail = railRef.current, pill = activeRef.current;
-    if (!rail || !pill) return;
-    const r = rail.getBoundingClientRect(), p = pill.getBoundingClientRect();
+    const rail = railRef.current, tab = pill.activeRef.current;
+    if (!rail || !tab) return;
+    const r = rail.getBoundingClientRect(), p = tab.getBoundingClientRect();
     if (p.left >= r.left && p.right <= r.right) return;
     rail.scrollLeft += p.left - r.left - (r.width - p.width) / 2;
   }, [active]);
@@ -2076,7 +2132,8 @@ export function GroupedTabs({ groups, active, onChange, className = '' }) {
     // scroll the rail horizontally exactly as Tabs and SubTabs do.
     <div ref={railRef} onScroll={syncEdges}
       style={edge.l || edge.r ? { maskImage: EDGE_FADE(edge), WebkitMaskImage: EDGE_FADE(edge) } : undefined}
-      className={`mb-4 flex w-full items-stretch gap-1 overflow-x-auto rounded-[20px] border border-white/60 bg-[#1D1D1F]/[0.05] p-1.5 shadow-[inset_0_1px_2px_rgba(29,29,31,0.05)] backdrop-blur-xl scrollbar-none ci-swipe-band ${className}`}>
+      className={`relative mb-4 flex w-full items-stretch gap-1 overflow-x-auto rounded-[20px] border border-white/60 bg-[#1D1D1F]/[0.05] p-1.5 shadow-[inset_0_1px_2px_rgba(29,29,31,0.05)] backdrop-blur-xl scrollbar-none ci-swipe-band ${className}`}>
+      <SlidingPill style={pill.style} />
       {shown.map((g, gi) => (
         <Fragment key={g.label}>
           {gi > 0 && (
@@ -2098,10 +2155,10 @@ export function GroupedTabs({ groups, active, onChange, className = '' }) {
             <div role="tablist" className="flex flex-1 gap-1">
               {g.items.map(t => (
                 <button key={t.key} type="button" role="tab" aria-selected={active === t.key} onClick={() => onChange(t.key)}
-                  ref={active === t.key ? activeRef : undefined}
+                  ref={active === t.key ? pill.activeRef : undefined}
                   aria-current={active === t.key ? 'true' : undefined}
-                  className={`grow whitespace-nowrap rounded-full px-3 py-2 text-[13px] font-semibold transition-all duration-300 ease-spring active:scale-[0.97]
-                    ${active === t.key ? GT_ACTIVE : GT_IDLE}`}>
+                  className={`relative z-[1] grow whitespace-nowrap rounded-full px-3 py-2 text-[13px] font-semibold transition-all duration-300 ease-spring active:scale-[0.97]
+                    ${active === t.key ? 'text-white' : GT_IDLE}`}>
                   {t.label}
                   {t.badge > 0 && (
                     <span title={t.badgeTitle || undefined}

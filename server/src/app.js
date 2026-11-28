@@ -60,6 +60,21 @@ import hr from './routes/hr.js';
 import hrPayroll from './routes/hr-payroll.js';
 import hrLedgers from './routes/hr-ledgers.js';
 import finance from './routes/finance.js';
+import general_accounting from './routes/general-accounting.js';
+import gaPlanning from './routes/ga-planning.js';
+import gaArap from './routes/ga-arap.js';
+import gaCompliance from './routes/ga-compliance.js';
+import gaIntegrations from './routes/ga-integrations.js';
+import gaBanking from './routes/ga-banking.js';
+import gaReportsExt from './routes/ga-reports-ext.js';
+import gaCollab from './routes/ga-collab.js';
+import gaIntake from './routes/ga-intake.js';
+import gaCore from './routes/ga-core.js';
+import gaShell from './routes/ga-shell.js';
+import gaAssets from './routes/ga-assets.js';
+import gaGstLink from './routes/ga-gst-link.js';
+import gaHsn from './routes/ga-hsn.js';
+import gaTrade from './routes/ga-trade.js';
 import { dataTablesMiddleware } from './data-tables.js';
 import { heartbeatMiddleware } from './realtime-heartbeat.js';
 
@@ -90,9 +105,23 @@ const avsFileJson = express.json({ limit: '4mb' });
 // inside the routes (finance-import.js).
 const FIN_IMPORT_PATHS = /^\/api\/finance\/imports(\/\d+\/matches)?$/;
 const finImportJson = express.json({ limit: '4mb' });
+// General Accounting is a clone of Finance with its own ga_* tables; its Tally upload gets the same ceiling.
+const GA_IMPORT_PATHS = /^\/api\/general-accounting\/imports(\/\d+\/matches)?$/;
+// General Accounting's files (design 2026-11-20 §8.0 item 8): a document in the inbox is up to 15 MB and travels as base64 in JSON
+// (about 20 MB), and a bank statement or a Tally / spreadsheet migration file posts as parsed rows, so those four families of
+// path get 25 MB. The real guards are the size and row checks inside their routes.
+const GA_FILE_PATHS = /^\/api\/general-accounting\/(documents|intake|bank-statements|migration)(\/|$)/;
+const gaFileJson = express.json({ limit: '25mb' });
+// GSTN's HSN/SAC file uploaded by hand (routes/ga-hsn.js, design 2026-11-21 §D) travels as base64 in JSON: about 0.9 MB for GSTN's
+// 0.7 MB file. 4 MB, not 25: Vercel refuses a request body over 4.5 MB, so a larger ceiling here could never be reached in production.
+// The real guard is the 3 MB check of the file inside the route (ga-hsn-directory.js gaHsnUploadOf).
+const GA_HSN_UPLOAD_PATH = /^\/api\/general-accounting\/books\/\d+\/hsn-directory\/upload$/;
+const gaHsnFileJson = express.json({ limit: '4mb' });
 app.use((req, res, next) => (req.path === OCR_PATH ? ocrJson
   : req.path === AVS_FILE_PATH ? avsFileJson
-    : FIN_IMPORT_PATHS.test(req.path) ? finImportJson : standardJson)(req, res, next));
+    : (FIN_IMPORT_PATHS.test(req.path) || GA_IMPORT_PATHS.test(req.path)) ? finImportJson
+      : GA_FILE_PATHS.test(req.path) ? gaFileJson
+        : GA_HSN_UPLOAD_PATH.test(req.path) ? gaHsnFileJson : standardJson)(req, res, next));
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.use('/api', authRouter);          // login is public
@@ -184,6 +213,28 @@ app.use('/api', hrLedgers);
 // Finance: the books of account (fin_*). Each route is authorised by the login's own Finance grant, never
 // by the plant role (finance-access.js), and the router sits after moduleGate like every other.
 app.use('/api', finance);
+// General Accounting: a separate clone of Finance (ga_* tables, its own grants), for the complete books.
+app.use('/api', general_accounting);
+// General Accounting's slices (design 2026-11-20 §8.1–§8.8), each a router of its own, right after the module's own router so a
+// path the core answers is answered there first. Each authorises itself by its General Accounting grant, as the core's routes do.
+app.use('/api', gaPlanning);      // S1 Planning: dimensions, ledger fields, budgets, recurring journals
+app.use('/api', gaArap);          // S2 Receivables and payables
+app.use('/api', gaCompliance);    // S3 Compliance: tax rules, codes, calendar, returns data
+app.use('/api', gaIntegrations);  // S4 Integrations and automation
+app.use('/api', gaBanking);       // S5 Cash and banking
+app.use('/api', gaReportsExt);    // S6 Reports, overview, exports
+app.use('/api', gaCollab);        // S7a Collaboration and access
+app.use('/api', gaIntake);        // S7b Assisted entry and migration
+// Added by the master design (2026-11-20 §4): S8 core, S9 the Gateway's shell, S10 fixed assets.
+app.use('/api', gaCore);          // S8 Core: numbering series, year-end close, feature switches, consolidation
+app.use('/api', gaShell);         // S9 Shell: the Gateway's attention strip and global search
+app.use('/api', gaAssets);        // S10 Fixed assets: register, depreciation, disposal
+// The GST portal link (design 2026-11-21): the book's mode, the logins per GSTIN, the request log — and, on it, the returns, IRN and
+// e-way bill flows.
+app.use('/api', gaGstLink);
+// GSTN's HSN/SAC list (design 2026-11-21 §D): the lookup every code field uses, and a new file of GSTN's checked, reviewed and applied.
+app.use('/api', gaHsn);
+app.use('/api', gaTrade);          // GA's own invoicing: trade masters, the item lookup, sales orders (plan 2026-11-23)
 
 // Central error handler — business errors carry .status; structured errors
 // (e.g. tolerance decisions) carry .body so the UI can offer choices.

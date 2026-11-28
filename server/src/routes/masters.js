@@ -137,6 +137,42 @@ function settleGrain(table, body) {
   body.grain = g;
 }
 
+// One master row made the way the Masters screens make it — moved out of the
+// generic POST below, unchanged: the table's own columns only (MASTERS), our
+// own GSTIN's check digit and a board's grain, a new board's 18% GST, the
+// INSERT, and its audit row. The POST runs it on the pool for every master
+// (a product after its code is minted, on the series transaction); the ERP
+// additions loader (erp-additions.js) runs it on its own transaction. `oc`
+// answers one row; `by` is the name the audit row carries.
+//
+// Only the columns the caller actually sent. Naming every column and
+// passing NULL for the absent ones DEFEATS the schema's own defaults:
+// `colors INTEGER NOT NULL DEFAULT 4` accepts silence and fills itself,
+// but an explicit NULL is a value, and the row is refused. That is what
+// made a half-known product impossible to save — the master had to be
+// complete before it could exist, which is backwards for a plant that
+// learns a spec as the job moves. Absent now means "not known yet": the
+// database fills what it can, the rest stays blank to be finished later,
+// and the form says what is still pending instead of refusing.
+// The UPDATE path below has always worked this way (`c in req.body`).
+export async function erpMasterInsert(oc, table, body, by) {
+  const cols = Object.prototype.hasOwnProperty.call(MASTERS, table) ? MASTERS[table] : null;
+  if (!cols) throw Object.assign(new Error(`${table} is not a master`), { status: 404 });
+  checkOwnGstin(table, body);
+  settleGrain(table, body);
+  // Plant default: a new board carries 18% GST unless the buyer types another.
+  if (table === 'materials' && String(body.category) === 'board'
+      && (body.gst_rate == null || body.gst_rate === '')) body.gst_rate = 18;
+  const sets = cols.filter(c => c in body && body[c] !== undefined);
+  if (!sets.length) throw Object.assign(new Error('Nothing to create — send at least one field'), { status: 400 });
+  const ph = sets.map((_, i) => `$${i + 1}`).join(',');
+  const created = await oc(
+    `INSERT INTO ${table} (${sets.join(',')}) VALUES (${ph}) RETURNING *`,
+    sets.map(c => body[c]));
+  await audit(table, created.id, 'create', null, oc, by);
+  return created;
+}
+
 // ── The product master, as a dropdown ─────────────────────────────────────────
 // The plate, die and block hubs and the FG stock panel each pulled the whole
 // master — GET /products, 54 columns × 1,656 products, 1,847 KB — to fill ONE
@@ -211,12 +247,7 @@ for (const [table, cols] of Object.entries(MASTERS)) {
   r.post(`/${table}`, canEdit, async (req, res, next) => {
     let minted = false;
     try {
-      checkOwnGstin(table, req.body);
-      settleGrain(table, req.body);
       if (table === 'sections') await fillSectionDefaults(req.body);
-      // Plant default: a new board carries 18% GST unless the buyer types another.
-      if (table === 'materials' && String(req.body.category) === 'board'
-          && (req.body.gst_rate == null || req.body.gst_rate === '')) req.body.gst_rate = 18;
       if (table === 'products') {
         await syncProductBoardName(req.body, null);
         // A product may now be raised before its board is chosen. Unlike ups or
@@ -237,19 +268,11 @@ for (const [table, cols] of Object.entries(MASTERS)) {
           req.body.spec_incomplete = 1;
         }
       }
-      // Only the columns the caller actually sent. Naming every column and
-      // passing NULL for the absent ones DEFEATS the schema's own defaults:
-      // `colors INTEGER NOT NULL DEFAULT 4` accepts silence and fills itself,
-      // but an explicit NULL is a value, and the row is refused. That is what
-      // made a half-known product impossible to save — the master had to be
-      // complete before it could exist, which is backwards for a plant that
-      // learns a spec as the job moves. Absent now means "not known yet": the
-      // database fills what it can, the rest stays blank to be finished later,
-      // and the form says what is still pending instead of refusing.
-      // The UPDATE path below has always worked this way (`c in req.body`).
       // A product's code is minted and written in ONE transaction, under the
       // series lock (helpers.js nextProductCode) — two creates at once used to
-      // mint the same code. Every other master runs as it always has.
+      // mint the same code. Every other master runs as it always has. The row
+      // itself is made by erpMasterInsert (above the routes), on the series
+      // transaction for a product and on the pool for every other master.
       const insert = async (qc, oc) => {
         if (table === 'products') {
           // Internal Code: blank means "issue the next code in this customer's
@@ -266,14 +289,7 @@ for (const [table, cols] of Object.entries(MASTERS)) {
           // key) — the form no longer carries it.
           req.body.internal_carton_code = req.body.code;
         }
-        const sets = cols.filter(c => c in req.body && req.body[c] !== undefined);
-        if (!sets.length) throw Object.assign(new Error('Nothing to create — send at least one field'), { status: 400 });
-        const ph = sets.map((_, i) => `$${i + 1}`).join(',');
-        const [created] = await qc(
-          `INSERT INTO ${table} (${sets.join(',')}) VALUES (${ph}) RETURNING *`,
-          sets.map(c => req.body[c]));
-        await audit(table, created.id, 'create', null, qc, req.user.name);
-        return created;
+        return erpMasterInsert(oc, table, req.body, req.user.name);
       };
       const row = table === 'products' ? await tx(insert) : await insert(q, one);
       if (table === 'machines') await keepOneDefaultMachine(row);

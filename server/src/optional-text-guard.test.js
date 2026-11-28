@@ -28,8 +28,6 @@ const GATED = {
       'the route throws 400 above unless reraise_of comes with a non-empty reason',
   },
   'masters.js': {
-    'String(req.body.category)':
-      'compared to "board", never written — "undefined" simply is not a match',
     'String(req.body.code)':
       'this IS the emptiness gate, and the write below runs only once it passes',
   },

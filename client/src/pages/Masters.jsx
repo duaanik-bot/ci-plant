@@ -495,7 +495,8 @@ export default function Masters() {
     setActiveView('active');
     const u = new URL(window.location.href);
     u.searchParams.set('tab', k);
-    window.history.replaceState({}, '', u);
+    // Keep React Router's own record of the entry (its key and its number): a bare {} made it number every later entry in the tab NaN.
+    window.history.replaceState(window.history.state, '', u);
   };
 
   // Jump from a board that prices at nothing to the rate that would fix it —

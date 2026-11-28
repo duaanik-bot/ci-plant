@@ -33,6 +33,8 @@ export const MODULES = [
   { key: 'coa_register', label: 'COA Register', path: '/coa-register' },
   { key: 'shade_cards', label: 'Shade Cards', path: '/tooling/shade-cards', aliases: ['/shade-cards'] },
   // Finance — the books of account. Before Fluence, which has to stay last (kit-studio.test.js).
+  // General Accounting — a clone of Finance in its own ga_* tables, for the complete books. Just before Finance.
+  { key: 'general_accounting', label: 'General Accounting', path: '/general-accounting' },
   { key: 'finance', label: 'Finance', path: '/finance' },
   // Fluence — kits, their prescriptions and Kit Studio, for Fluence
   // Pharmaceuticals only. Last, so no login's first-allowed module changes

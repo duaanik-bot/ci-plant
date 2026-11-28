@@ -215,7 +215,8 @@ test('every write of a typed product code takes its series lock first', () => {
   };
   const masters = read('routes/masters.js'), imp = read('routes/import.js');
   const sites = [
-    ['Masters create', between(masters, 'r.post(`/${table}`', 'r.put(`/${table}/:id`'), 'lockProductCodeSeries(req.body.code, oc)', 'INSERT INTO ${table}'],
+    // The create's INSERT lives in erpMasterInsert (shared with the ERP additions loader), so its write here is that call.
+    ['Masters create', between(masters, 'r.post(`/${table}`', 'r.put(`/${table}/:id`'), 'lockProductCodeSeries(req.body.code, oc)', 'erpMasterInsert(oc, table, req.body'],
     ['Masters edit', between(masters, 'r.put(`/${table}/:id`', 'r.delete(`/${table}/:id`'), 'lockProductCodeSeries(req.body.code, oc)', 'UPDATE ${table} SET'],
     ['PO-import quick-create', between(imp, "r.post('/orders/import/quick-product'", '\n});'), 'lockProductCodeSeries(tried.code, oc)', 'INSERT INTO products'],
   ];
