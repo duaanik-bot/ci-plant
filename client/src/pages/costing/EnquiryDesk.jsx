@@ -525,7 +525,7 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
   useEffect(() => {
     if (!focus) return;
     setFlash(Number(focus));
-    window.history.replaceState(null, '', '/costing?tab=enquiries');
+    window.history.replaceState(window.history.state, '', '/costing?tab=enquiries'); // React Router's own record of the entry is kept
   }, [focus]);
   useEffect(() => {
     if (!flash || !rows) return;
