@@ -262,6 +262,9 @@ export default function GaScreens({ routes }) {
   // After a swap, the new screen starts at the top of the window, in the same frame.
   useLayoutEffect(() => {
     if (swappedId != null && window.scrollY > 0) window.scrollTo(0, 0);
+    // The iPhone Duo scrolls the shell's column, never the window (index.css).
+    const col = swappedId != null && document.querySelector('.ci-app-scroller');
+    if (col && col.scrollTop > 0) col.scrollTop = 0;
   }, [swappedId]);
 
   // Back and Forward. The browser puts back the scroll of the history entry it returns to as soon as the router moves, which during a

@@ -934,7 +934,7 @@ export default function ChatDock() {
     // The bell owns bottom-4 — the dock floats one slot above it.
     <div className="no-print relative shrink-0" ref={panelRef}>
       {open && createPortal(
-        <div data-ci-overlay ref={popRef} className="glass fixed inset-0 z-[60] flex origin-top-right animate-liquidPop flex-col overflow-hidden rounded-none shadow-modal sm:inset-auto sm:top-[58px] sm:right-3 sm:h-[min(600px,78vh)] sm:max-h-[78vh] sm:w-[420px] sm:rounded-[22px]">
+        <div data-ci-overlay ref={popRef} className="ci-chat-pop glass fixed inset-0 z-[60] flex origin-top-right animate-liquidPop flex-col overflow-hidden rounded-none shadow-modal sm:inset-auto sm:top-[58px] sm:right-3 sm:h-[min(600px,78vh)] sm:max-h-[78vh] sm:w-[420px] sm:rounded-[22px]">
 
           {/* ── List view ─────────────────────────────────────────────── */}
           {view === 'list' && (

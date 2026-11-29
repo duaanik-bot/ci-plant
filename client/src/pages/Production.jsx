@@ -884,7 +884,7 @@ export default function Production() {
           touch:static for the same reason Inventory's bulk bar is — a sticky
           bar on a phone eats a third of the list. */}
       {picked.size > 0 && (
-        <div className="sticky top-[var(--ci-header-h)] z-20 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-brand-200 bg-brand-50/90 px-3 py-2 backdrop-blur-xl touch:static">
+        <div className="ci-stick-below-header sticky top-[var(--ci-header-h)] z-20 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl border border-brand-200 bg-brand-50/90 px-3 py-2 backdrop-blur-xl touch:static">
           <span className="text-sm font-extrabold text-brand-700 tabular-nums">{picked.size} selected</span>
           {shownIds.length > 0 && (
             <button type="button" onClick={toggleAllShown}

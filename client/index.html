@@ -6,24 +6,26 @@
          zones; the CSS safe-area vars then pad content back out of them. -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Colour Impressions</title>
-    <!-- iPhone Duo mark. On the real folded screen (466 x 678) iOS gives a
-         home-screen app only ~382 px of width and puts its clock in a column
-         on the right, so the width-based Duo media queries (450+) never match
-         there. The SCREEN still says Duo: touch, shorter side 450-743, longer
-         side under 1024. Every regular iPhone is under 450 on its short side
-         and every iPad is 744+, so only the Duo gets html.ci-duo. A 377-388 x
-         640-720 touch window (the folded Duo's app window; no iPhone has that
-         width) is accepted too, in case iOS reports the window as the screen. -->
+    <!-- iPhone Duo mark: html.ci-duo, decided once here and shared with the
+         status-bar script below through window.__ciDuoScreen. The SCREEN says
+         Duo: shorter side 450-743, longer under 1024 (every regular iPhone is
+         under 450 on its short side, every iPad is 744+). Folded, iOS may give
+         the app, and even report as the screen, a 382-wide window with its
+         clock beside it; no iPhone is 377-388 wide AND 720 or shorter. -->
     <script>
       (function () {
+        window.__ciDuoScreen = function () {
+          var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+          var w = Math.min(innerWidth, innerHeight), h = Math.max(innerWidth, innerHeight);
+          return (a >= 450 && a < 744 && b < 1024)
+            || (a >= 377 && a <= 388 && b <= 720)
+            || (w >= 377 && w <= 388 && h >= 640 && h <= 720);
+        };
         try {
           var d = document.documentElement;
           var mark = function () {
             var coarse = window.matchMedia && matchMedia('(pointer: coarse)').matches;
-            var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
-            var w = Math.min(innerWidth, innerHeight), h = Math.max(innerWidth, innerHeight);
-            var duo = coarse && ((a >= 450 && a < 744 && b < 1024) || (w >= 377 && w <= 388 && h >= 640 && h <= 720));
-            d.classList.toggle('ci-duo', !!duo);
+            d.classList.toggle('ci-duo', !!(coarse && window.__ciDuoScreen()));
           };
           mark();
           addEventListener('resize', mark);
@@ -44,24 +46,18 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Colour Impressions" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" id="ci-status-bar-style" />
-    <!-- iPhone Duo only: the Pureflix approach. With `default`, iOS paints its
-         own solid white column for the clock beside the folded screen's app.
-         `black-translucent` lets the app draw under that column, so the clock
-         sits on the app's own liquid glass (index.css, html.ci-duo). Decided
-         from the SCREEN, so every other iPhone keeps `default` and its clock
-         strip is unchanged. -->
+    <!-- Status bar: see-through is what the file SHIPS, exactly as Pureflix,
+         and on the iPhone Duo nothing ever changes it. It used to ship
+         `default` and a script swapped it on the Duo, so whether iOS drew its
+         own solid clock column depended on whether it read the tag before or
+         after the swap: the column came and went between launches. Other
+         devices are the ones switched, to the `default` strip they have
+         always had. Never put `default` back in the markup. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" id="ci-status-bar-style" />
     <script>
       (function () {
         try {
-          if (!(window.matchMedia && matchMedia('(pointer: coarse)').matches)) return;
-          var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
-          // Same rule as the html.ci-duo mark above, including its window
-          // fallback: in the reduced folded mode iOS may report the 382-wide
-          // app window as the screen, and the first version of this check
-          // missed exactly that case, so the clock column stayed iOS's white.
-          var w = Math.min(innerWidth, innerHeight), h = Math.max(innerWidth, innerHeight);
-          if ((a >= 450 && a < 744 && b < 1024) || (w >= 377 && w <= 388 && h >= 640 && h <= 720)) document.getElementById('ci-status-bar-style').setAttribute('content', 'black-translucent');
+          if (!window.__ciDuoScreen()) document.getElementById('ci-status-bar-style').setAttribute('content', 'default');
         } catch (e) {}
       })();
     </script>

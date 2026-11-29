@@ -328,7 +328,7 @@ function NotificationBell() {
   return (
     <div className="no-print relative shrink-0" ref={ref}>
       {open && createPortal(
-        <div data-ci-overlay ref={popRef} className="glass fixed right-3 top-[var(--ci-pop-top)] z-[60] w-[min(380px,calc(100vw-1.5rem))] origin-top-right overflow-hidden rounded-[22px] shadow-modal animate-liquidPop">
+        <div data-ci-overlay ref={popRef} className="ci-header-pop glass fixed right-3 top-[var(--ci-pop-top)] z-[60] w-[min(380px,calc(100vw-1.5rem))] origin-top-right overflow-hidden rounded-[22px] shadow-modal animate-liquidPop">
           <div className="flex items-center justify-between border-b border-[#1D1D1F]/[0.06] px-4 py-3">
             <div>
               <p className="text-sm font-bold text-[#1D1D1F]">Notification Center</p>
@@ -952,18 +952,6 @@ function TabletRail({ groups, floorTotal }) {
   );
 }
 
-// iPhone Duo: liquid glass behind iOS's clock column (left or right edge),
-// so the clock sits on the app's own glass. Hidden, and zero wide, off the
-// Duo — index.css, html.ci-duo. Rendered by every layout branch below.
-function EdgeGlass() {
-  return (
-    <>
-      <div data-ci-chrome aria-hidden="true" className="ci-edge-glass ci-edge-glass-l no-print pointer-events-none fixed inset-y-0 left-0 z-[60]" />
-      <div data-ci-chrome aria-hidden="true" className="ci-edge-glass ci-edge-glass-r no-print pointer-events-none fixed inset-y-0 right-0 z-[60]" />
-    </>
-  );
-}
-
 export default function AppLayout() {
   const nav = useNavigate();
   const location = useLocation();
@@ -1059,7 +1047,6 @@ export default function AppLayout() {
   if (tier === 'phone') {
     return (
       <div className="flex min-h-screen">
-        <EdgeGlass />
         {/* ci-app-scroller: on the iPhone Duo only (index.css, html.ci-duo)
             this column is the scroller and the page itself never scrolls —
             the Pureflix shell. iOS let the fixed tab bar ride up the folded
@@ -1091,7 +1078,6 @@ export default function AppLayout() {
   if (tier === 'tabp' || tier === 'tabl') {
     return (
       <div className="flex min-h-screen">
-        <EdgeGlass />
         <TabletRail groups={groups} floorTotal={floorTotal} />
         {mobileOpen && (
           <div data-ci-overlay className="no-print fixed inset-0 z-50">
@@ -1176,7 +1162,6 @@ export default function AppLayout() {
 
   return (
     <div className="flex min-h-screen">
-      <EdgeGlass />
       {/* Desktop sidebar — floating glass rail, slides away when collapsed */}
       {/* Hidden state is pop-dominant: shrunk to 0.6 at the left edge (origin-left)
           with only enough translate to clear the viewport — so revealing reads as

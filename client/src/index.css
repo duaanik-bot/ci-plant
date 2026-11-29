@@ -1098,45 +1098,44 @@ span[aria-busy="true"] {
    on the unfolded screen, whose fixed rail rode up the same way) scrolls
    instead. The fixed bar then has nothing to drift with;
    the sticky top bar sticks inside the column exactly as it did in the page. */
-html.ci-duo:has(.ci-app-scroller),
-html.ci-duo:has(.ci-app-scroller) body {
-  height: 100%;
-  overflow: hidden;
-  overscroll-behavior: none;
-}
-html.ci-duo:has(.ci-app-scroller) body { min-height: 0; }
-html.ci-duo .ci-app-scroller {
-  height: 100vh;
-  height: 100dvh;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior-y: contain;
-  -webkit-overflow-scrolling: touch;
+@media screen {
+  /* Locked from the first paint, not once the app has mounted, as Pureflix's
+     html, body and #root are: no moment is left in which iOS can scroll or
+     offset the page. A screen without the app shell (sign-in, a wall display)
+     scrolls inside #root. Screen only — printing must still flow. */
+  html.ci-duo, html.ci-duo body, html.ci-duo #root {
+    height: 100%;
+    min-height: 0;
+    overscroll-behavior: none;
+  }
+  html.ci-duo, html.ci-duo body { overflow: hidden; }
+  html.ci-duo #root { overflow-x: hidden; overflow-y: auto; }
+  html.ci-duo #root:has(.ci-app-scroller) { overflow: hidden; }
+  html.ci-duo .ci-app-scroller {
+    height: 100vh;
+    height: 100dvh;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
+  }
 }
 
-/* ═══ iPhone Duo — the clock column is liquid glass ═══════════════════════════
-   On the Duo the app draws under iOS's clock (black-translucent, set in
-   index.html, as Pureflix does), so the clock column — right of the folded
-   screen, beside the unfolded screen held sideways, or wherever iOS puts it —
-   is an app edge. Each edge strip (two always-mounted elements in AppLayout) is the same clear glass as the bars, with a
-   lit rim where it meets the content, so clock, bars and page read as one
-   surface. The strip is only as wide as iOS's own inset, so nothing is covered
-   on any edge without one; pointer-events pass through. Duo only. */
-.ci-edge-glass { display: none; }
-html.ci-duo .ci-edge-glass {
-  display: block;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0.16) 100%);
-  backdrop-filter: blur(16px) saturate(200%) brightness(1.04);
-  -webkit-backdrop-filter: blur(16px) saturate(200%) brightness(1.04);
-}
-html.ci-duo .ci-edge-glass-r {
-  width: env(safe-area-inset-right, 0px);
-  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.70), -0.5px 0 0 rgba(58, 74, 102, 0.10);
-}
-html.ci-duo .ci-edge-glass-l {
-  width: env(safe-area-inset-left, 0px);
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.70), 0.5px 0 0 rgba(58, 74, 102, 0.10);
-}
+/* ═══ iPhone Duo — no bar beside the clock ════════════════════════════════════
+   The app draws under iOS's clock (black-translucent, index.html) and nothing
+   of ours marks that edge: the page's own background runs through it. On the
+   unfolded screen held sideways the content runs to the edge too, as in
+   Pureflix, and scrolls past under the clock. Only what must be reachable
+   without scrolling stays clear of it: the top bar (its own padding, TopBar),
+   a page's header buttons, the two toolbars that stick below the top bar, and
+   the panels that drop from it. The inset is 0 wherever there is no clock at
+   the side, so these rules do nothing there. */
+html.ci-duo .ci-rail-col.ci-rail-col > main { padding-right: 0.75rem; }
+html.ci-duo .ci-rail-col .ci-page-header { padding-right: max(0px, calc(var(--sar) - 0.75rem)); }
+html.ci-duo .ci-rail-col .ci-stick-below-header { margin-right: max(0px, calc(var(--sar) - 0.75rem)); }
+html.ci-duo .ci-header-pop { right: max(0.75rem, var(--sar)); }
+@media (max-width: 767.98px) { html.ci-duo .ci-chat-pop { padding-right: var(--sar); } }
+@media (min-width: 768px) { html.ci-duo .ci-chat-pop { right: max(0.75rem, var(--sar)); } }
 
 /* A from–to pair of date fields sits in one row that cannot shrink: each
    field keeps the browser's ~178px intrinsic width, so the pair overran the
