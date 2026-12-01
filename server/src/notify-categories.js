@@ -48,11 +48,6 @@ const OF_KIND = Object.freeze({
   new_enquiry: 'approvals',
   // A Finance entry waiting for one of its book's Approvers to decide it.
   fin_approval: 'approvals',
-  // The same, for General Accounting.
-  ga_approval: 'approvals',
-  // A General Accounting task someone gave this person (a record to check, a bill to chase): waiting on them,
-  // like an approval, and closed from My work.
-  ga_task: 'approvals',
   // Addressed at a person by name. Loud enough to pierce mute (see chat.js),
   // so loud enough to deserve its own tab rather than sitting under Messages.
   mention: 'mentions',
@@ -63,7 +58,6 @@ const OF_KIND = Object.freeze({
   ready_override: 'decisions',
   // A Finance Approver's answer, approved or rejected, back to the maker.
   fin_decision: 'decisions',
-  ga_decision: 'decisions',
   xs_cutting: 'alerts',
   xs_received: 'alerts',
   // A plate died on the press and the run is standing still. Nobody approves it —

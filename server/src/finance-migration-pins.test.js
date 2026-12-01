@@ -59,15 +59,13 @@ test('the realtime block names exactly the thirteen finance tables (its %I targe
   assert.deepEqual(names(realtime[0]).sort(), [...FIN_TABLES].sort());
 });
 
-// The Cash & Bank migration alters the core's tables and replaces its posting check, so it is replayed right after it;
-// General Accounting (a clone of Finance in ga_* tables) replays its own core migration straight after those two.
-test('init() replays the finance core migration, then the Cash & Bank one, then the General Accounting core, as its last statements', () => {
+// The Cash & Bank migration alters the core's tables and replaces its posting check, so it is replayed right after it.
+test('init() replays the finance core migration and then the Cash & Bank one, as its last two statements', () => {
   const db = readFileSync(new URL('./db.js', import.meta.url), 'utf8');
   const cash = readdirSync(DIR).filter(f => f.endsWith('_finance_cash_bank.sql'));
   assert.equal(cash.length, 1, 'one Cash & Bank migration');
   const line = file => `await pool\\.query\\(migration\\('${file.replace(/\./g, '\\.')}'\\)\\);`;
-  const comments = '(?:[ \\t]*//[^\\n]*\\n)*';
-  assert.match(db, new RegExp(`${line(files[0])}\\n${comments}[ \\t]*${line(cash[0])}\\n\\n?${comments}[ \\t]*${line('20261120120000_general_accounting_core.sql')}\\n\\}`));
+  assert.match(db, new RegExp(`${line(files[0])}\\n(?:[ \\t]*//[^\\n]*\\n)*[ \\t]*${line(cash[0])}\\n\\}`));
 });
 
 // ── The hard stops (spec §7.2, H1–H10). finance-pg-db.test.js proves what they do; these pin their shape. ──

@@ -89,22 +89,11 @@ export async function connect() {
     ssl: /supabase|amazonaws|render|neon/.test(url) ? { rejectUnauthorized: false } : undefined,
   });
   await pool.query('SELECT 1');
-  await readCatalogue();
-  instrumentPool(pool);
-  return pool;
-}
-
-// Every statement a request runs is recorded against that request (data-tables.js),
-// so a GET can say which tables its answer was built from. Tables and the names
-// that hide tables (views, functions) come from the live catalogue; if it cannot
-// be read, no table is ever recorded and no response is ever marked cacheable —
-// the browser simply keeps asking. connect() reads it, and init() reads it again
-// once its migrations have run: on a fresh database (the local preview's first
-// boot, the test harness) or after a migration that adds tables, connect() saw
-// none of the new tables, and their reads would go unrecorded until a restart.
-// (Kept above init(): scripts/build-baseline.mjs takes every pool.query block from
-// init() down as schema, and this one is not.)
-async function readCatalogue() {
+  // Every statement a request runs is recorded against that request (data-tables.js),
+  // so a GET can say which tables its answer was built from. Tables and the names
+  // that hide tables (views, functions) come from the live catalogue; if it cannot
+  // be read, no table is ever recorded and no response is ever marked cacheable —
+  // the browser simply keeps asking.
   try {
     const { rows } = await pool.query(`
       SELECT tablename AS name, 'table' AS kind FROM pg_tables WHERE schemaname = 'public'
@@ -115,6 +104,8 @@ async function readCatalogue() {
     setKnownTables(rows.filter(r => r.kind === 'table').map(r => r.name),
       rows.filter(r => r.kind === 'opaque').map(r => r.name));
   } catch { setKnownTables([]); }
+  instrumentPool(pool);
+  return pool;
 }
 
 // query → rows
@@ -155,47 +146,7 @@ const isLocalDb = url => /@(localhost|127\.0\.0\.1)[:/]/.test(url);
 // init() — it calls connect() only — so this guard costs production nothing.
 //
 // Deliberate remote schema work sets ALLOW_REMOTE_SCHEMA_SYNC=yes.
-//
-// init() is the ERP's own schema (initErpSchema, below: everything up to and including the General Accounting core, which
-// Finance's migration pins hold to be its last statement), then General Accounting's Foundation and the slices' migrations,
-// in the order design 2026-11-20 §6 lists them: core → extensions → planning, arap, compliance, integrations, banking,
-// reports, collab, intake, then (master design §4) core and assets, the GST portal link and GSTN's HSN/SAC list (design 2026-11-21). Each file is
-// idempotent, so a replay is a no-op. Last,
-// it reads the catalogue again (readCatalogue, above), so the tables it made are known to data-tables.js. init() never runs on
-// the plant's database: production gets each of these files as a named Supabase migration.
-const gaMigrationSql = file => fs.readFileSync(path.join(__dirname, '..', '..', 'supabase', 'migrations', file), 'utf8');
 export async function init() {
-  await initErpSchema();
-  // General Accounting — the Foundation (design §6.1, §6.2): new columns on the core's tables and the twenty-nine new tables.
-  await pool.query(gaMigrationSql('20261120130000_ga_extensions.sql'));
-  // General Accounting — each slice's own migration (design §6, §9): its tables, columns, indexes and guards.
-  await pool.query(gaMigrationSql('20261120131000_ga_planning.sql'));
-  await pool.query(gaMigrationSql('20261120132000_ga_arap.sql'));
-  await pool.query(gaMigrationSql('20261120133000_ga_compliance.sql'));
-  await pool.query(gaMigrationSql('20261120134000_ga_integrations.sql'));
-  await pool.query(gaMigrationSql('20261120135000_ga_banking.sql'));
-  await pool.query(gaMigrationSql('20261120136000_ga_reports.sql'));
-  await pool.query(gaMigrationSql('20261120137000_ga_collab.sql'));
-  await pool.query(gaMigrationSql('20261120138000_ga_intake.sql'));
-  // Added by the master design (2026-11-20 §4): S8 core and S10 fixed assets.
-  await pool.query(gaMigrationSql('20261120139000_ga_core.sql'));
-  await pool.query(gaMigrationSql('20261120139500_ga_assets.sql'));
-  // The GST portal link (design 2026-11-21): the request log, the logins per GSTIN, e-invoices and e-way bills.
-  await pool.query(gaMigrationSql('20261121120000_ga_gst_link.sql'));
-  // GSTN's HSN/SAC list (design 2026-11-21 §D): the list every book shares, and every file of it read. Its tables start empty: a person
-  // loads GSTN's file through the screen (Compliance › Tax codes › HSN/SAC), and the file is never in the repository.
-  await pool.query(gaMigrationSql('20261121130000_ga_hsn_directory.sql'));
-  // GA's own invoicing (design 2026-11-21 own invoicing, plan 2026-11-23): party addresses, item settings, sales orders, and the rows of
-  // every receivables/payables form (its lines and its details), written from the form at every save and frozen with it.
-  await pool.query(gaMigrationSql('20261123120000_ga_trade.sql'));
-  // Tally's items, invoice lines and Sales Orders through the import (design and plan 2026-11-27): the staged items and orders, the inventory
-  // side of a staged voucher, the item and party maps, and a sales order's source.
-  await pool.query(gaMigrationSql('20261127120000_ga_tally_items.sql'));
-  // The tables init() made are tables connect() never saw.
-  await readCatalogue();
-}
-
-async function initErpSchema() {
   const url = process.env.DATABASE_URL;
   if (url && !isLocalDb(url) && process.env.ALLOW_REMOTE_SCHEMA_SYNC !== 'yes') {
     const host = url.replace(/^[^@]*@/, '').replace(/[:/].*$/, '');
@@ -2978,8 +2929,4 @@ ALTER TABLE coas ADD COLUMN IF NOT EXISTS gsm INTEGER;
   // cash_difference rule, and the core's posting check widened for opening corrections. After the
   // core, whose tables it alters and whose function it replaces; idempotent. 2026-11-21
   await pool.query(migration('20261121090100_finance_cash_bank.sql'));
-
-  // General Accounting — a clone of the Finance ledger core in its own ga_* tables, for the complete books.
-  // New tables only; idempotent. Production gets it as a named Supabase migration: Vercel never runs init().
-  await pool.query(migration('20261120120000_general_accounting_core.sql'));
 }

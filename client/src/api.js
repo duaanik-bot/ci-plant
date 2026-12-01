@@ -27,7 +27,6 @@ import { responseCache } from './lib/responseCache.js';
 import { cachedGet } from './lib/cachedGet.js';
 import { tracked } from './lib/inFlight.js';
 import { writeKey, joinIdentical } from './lib/writeOnce.js';
-import { watchRequest } from './lib/requestWatch.js';
 
 export const HANDLED_BY = {
   SHADE_CARD_NOT_ELIGIBLE: {
@@ -88,34 +87,6 @@ export const HANDLED_BY = {
   // pop-up shows what moves and takes a remark, and the change is sent again with it.
   IMPACT_NEEDS_APPROVAL: { at: ['lib/impact.js'], says: 'IMPACT_NEEDS_APPROVAL' },
   FINALISED_NEEDS_CONFIRM: { at: ['pages/hr/LoanDeductionModal.jsx'], says: 'FINALISED_NEEDS_CONFIRM' },
-  // General Accounting's GST portal link (design 2026-11-21, plan Task 3). Only the link's routes throw these, and only these two
-  // screens call those routes (ga-gst-link-ui.test.js holds both). Every link call there goes through useLinkCall
-  // (compliance/parts.jsx), which keeps the refusal and says it beside the action — and the screens branch on these by name: the books
-  // changed since the send (File what was sent), GSTR-3B's set-off still pending (the amount, Check again), a yes General Accounting
-  // could not keep (Record the filing, with the same key), a request still on its way (the same press again), and the GST system's own
-  // refusal in its words (an OTP to type again or to ask for afresh). The link's other codes still toast here as well.
-  GA_GST_CHANGED: { at: ['components/general-accounting/compliance/GstLinkBar.jsx'], says: 'GA_GST_CHANGED' },
-  GA_GST_SETOFF_PENDING: { at: ['components/general-accounting/compliance/GstLinkBar.jsx'], says: 'GA_GST_SETOFF_PENDING' },
-  GA_NOT_KEPT: { at: ['components/general-accounting/compliance/GstLinkBar.jsx'], says: 'GA_NOT_KEPT' },
-  GA_LINK_BUSY: {
-    at: ['components/general-accounting/compliance/GstLinkPanel.jsx', 'components/general-accounting/compliance/GstLinkBar.jsx'], says: 'GA_LINK_BUSY' },
-  GA_GSP_REFUSED: {
-    at: ['components/general-accounting/compliance/GstLinkPanel.jsx', 'components/general-accounting/compliance/GstLinkBar.jsx'], says: 'GA_GSP_REFUSED' },
-  // General Accounting's HSN/SAC list (design 2026-11-21 §D, plan Task 3). Only ga-hsn-directory.js throws these (ga-hsn-ui.test.js holds
-  // it), and the HSN/SAC panel's head branches on each and says it beside its buttons: GSTN's file not downloaded, with Upload the file and
-  // the link to fetch GSTN's file by hand beside it; a file that is not GSTN's list, with what was wrong with it.
-  GA_HSN_DOWNLOAD_FAILED: { at: ['components/general-accounting/compliance/HsnDirectoryHead.jsx'], says: 'GA_HSN_DOWNLOAD_FAILED' },
-  GA_HSN_BAD_FILE: { at: ['components/general-accounting/compliance/HsnDirectoryHead.jsx'], says: 'GA_HSN_BAD_FILE' },
-  // A PO number the party has sent before (own invoicing, plan 2026-11-23 Task 20): the form asks "The same PO again?" and saves on a yes.
-  GA_ORDER_DUPLICATE: { at: ['components/general-accounting/trade/SalesOrderForm.jsx'], says: 'GA_ORDER_DUPLICATE' },
-  // An active IRN or e-way bill (plan 2026-11-23 Task 22): Cancel and re-enter says each one's window and offers Go ahead anyway; the
-  // dispatch update says why an address can't change. What the IRP needs that the books lack: the GST documents ask for it.
-  GA_DOC_ACTIVE: {
-    at: ['components/general-accounting/trade/ReenterDialog.jsx', 'components/general-accounting/trade/DispatchUpdateDialog.jsx'], says: 'GA_DOC_ACTIVE' },
-  GA_GST_DOC_MISSING: { at: ['components/general-accounting/trade/GstDocsPanel.jsx'], says: 'GA_GST_DOC_MISSING' },
-  // Own entries beside the ERP integration's (final review I4): an admin confirms in the dialog; anyone else is told why, by the same screen.
-  GA_DOUBLE_BOOKING: {
-    at: ['components/general-accounting/arap/EntryForm.jsx', 'components/general-accounting/integrations/RulesTab.jsx'], says: 'GA_DOUBLE_BOOKING' },
 };
 
 export const HANDLED_CODES = new Set(Object.keys(HANDLED_BY));
@@ -148,14 +119,10 @@ export const auth = {
 // A POST that mints a document number, identical to one still on the wire, is
 // joined to it, not sent again (lib/writeOnce.js): a double-clicked Save must
 // not book a second GRN or PO. Every other write goes out as it always has.
-//
-// Every request and upload is also counted while it is on its way
-// (lib/requestWatch.js), with the URL it asks for: General Accounting's switch
-// waits for its own requests only, not for the rest of the app's.
 const writesOnTheWire = new Map();
 function request(method, url, body) {
-  return watchRequest(() => joinIdentical(writesOnTheWire, writeKey(method, url, body, auth.token),
-    () => tracked(method !== 'GET', () => send(method, url, body))), url);
+  return joinIdentical(writesOnTheWire, writeKey(method, url, body, auth.token),
+    () => tracked(method !== 'GET', () => send(method, url, body)));
 }
 
 async function send(method, url, body) {
@@ -228,7 +195,7 @@ export const api = {
   // Multipart upload — same auth/error handling as request(), no JSON header.
   // `extra` = additional form fields riding along with the file (doc_type…).
   upload(url, file, extra = {}) {
-    return watchRequest(() => tracked(true, async () => {
+    return tracked(true, async () => {
       const fd = new FormData();
       fd.append('file', file);
       for (const [k, v] of Object.entries(extra)) if (v != null && v !== '') fd.append(k, v);
@@ -259,7 +226,7 @@ export const api = {
         throw err;
       }
       return data;
-    }), url);
+    });
   },
 };
 

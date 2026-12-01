@@ -99,17 +99,6 @@ const NAV = [
     ],
   },
   {
-    // The module's four doors; every other page of it is one press away on its own bar (GaNav).
-    group: 'General Accounting',
-    items: [
-      { label: 'GA Gateway', to: '/general-accounting', end: true, icon: LayoutGrid, roles: ['admin'], module: 'general_accounting' },
-      { label: 'GA Overview', to: '/general-accounting/overview', icon: LayoutDashboard, roles: ['admin'], module: 'general_accounting' },
-      { label: 'GA Vouchers', to: '/general-accounting/vouchers', icon: BookOpenCheck, roles: ['admin'], module: 'general_accounting' },
-      { label: 'GA Reports', to: '/general-accounting/reports', icon: FileSpreadsheet, roles: ['admin'], module: 'general_accounting' },
-      { label: 'GA Setup', to: '/general-accounting/setup', icon: SlidersHorizontal, roles: ['admin'], module: 'general_accounting' },
-    ],
-  },
-  {
     // Masters, then Reports, then the Logbook last — the register you consult
     // rather than work in, so it sits at the tail of the rail on every device
     // instead of interrupting the floor run.
@@ -728,8 +717,6 @@ const SHORT_LABEL = {
   '/tooling/dies': 'Dies', '/tooling/blocks': 'Blocks', '/tooling/shade-cards': 'Shades',
   '/shade-cards': 'Shades', '/hr': 'HR', '/coa-register': 'COAs', '/costing': 'Costing',
   '/finance/reports': 'Fin Rpts', '/finance/setup': 'Fin Setup', '/finance/cash': 'Cash',
-  '/general-accounting': 'GA Home', '/general-accounting/overview': 'GA Dash', '/general-accounting/vouchers': 'GA Vchrs', '/general-accounting/reports': 'GA Rpts',
-  '/general-accounting/setup': 'GA Setup',
 };
 
 // Phone bottom tab bar — the app's primary navigation on a handset. 64px of

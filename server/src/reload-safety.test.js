@@ -364,8 +364,7 @@ test('both of api.js\'s exits are counted, and only a write can be a save', () =
   // Wrapped in the double-click join (write-once.test.js) — still one count per
   // request that actually goes out.
   assert.match(api, /\(\) => tracked\(method !== 'GET', \(\) => send\(method, url, body\)\)/, 'request()');
-  // Both exits also go through watchRequest (lib/requestWatch.js, General Accounting's switch counts them).
-  assert.match(api, /upload\(url, file, extra = \{\}\) \{\s*return watchRequest\(\(\) => tracked\(true, async \(\) => \{/, 'upload()');
+  assert.match(api, /upload\(url, file, extra = \{\}\) \{\s*return tracked\(true, async \(\) => \{/, 'upload()');
 });
 
 test('the watch feeds the pure decision from these readings, and re-checks every minute', () => {

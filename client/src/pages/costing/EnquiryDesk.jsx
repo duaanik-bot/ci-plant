@@ -513,7 +513,7 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
     }[g] || [toast.info, `Gmail: ${g}`];
     said[0](said[1]);
     setTab('settings');
-    window.history.replaceState(window.history.state, '', '/costing?tab=enquiries'); // React Router's own record of the entry is kept
+    window.history.replaceState(null, '', '/costing?tab=enquiries');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { loadRows().catch(() => setRows([])); }, [loadRows]);
@@ -525,7 +525,7 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
   useEffect(() => {
     if (!focus) return;
     setFlash(Number(focus));
-    window.history.replaceState(window.history.state, '', '/costing?tab=enquiries'); // React Router's own record of the entry is kept
+    window.history.replaceState(null, '', '/costing?tab=enquiries');
   }, [focus]);
   useEffect(() => {
     if (!flash || !rows) return;

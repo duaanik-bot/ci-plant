@@ -325,8 +325,8 @@ export default function ShadeCards() {
           <button className="ml-auto text-xs font-bold text-brand-700 underline underline-offset-2"
             onClick={() => {
               setDeepLink('');
-              // Drop the param too, so a refresh does not silently re-filter. React Router's own record of the entry is kept.
-              window.history.replaceState(window.history.state, '', window.location.pathname);
+              // Drop the param too, so a refresh does not silently re-filter.
+              window.history.replaceState({}, '', window.location.pathname);
             }}>Show all shade cards</button>
         </div>)}
 

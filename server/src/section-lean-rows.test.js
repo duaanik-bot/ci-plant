@@ -227,8 +227,6 @@ const NOT_A_STATION_ROW = {
   // Sort & Paste), never a station row. The traveler pulls this lib in only for
   // a pasting card's "No board" sentence and the groups it prints.
   'lib/cartonParts.js': ['seq'],
-  // requestWatch numbers each request it counts (its `seq`); api.js wraps every request in it. Not a station row's field.
-  'lib/requestWatch.js': ['seq'],
   // the lists themselves
   'lib/sectionLean.js': [...QUEUE_LEAN_DROPS, ...COMPLETED_LEAN_DROPS],
 };

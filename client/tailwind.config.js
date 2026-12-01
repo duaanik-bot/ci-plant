@@ -98,11 +98,6 @@ export default {
       },
       keyframes: {
         fadeIn: { from: { opacity: 0 }, to: { opacity: 1 } },
-        // General Accounting's switch: the page swapped in appears from 0.6, not 0,
-        // because the same frame takes the old page away — from 0 the first frame
-        // after every swap would show an empty page area. Opacity only: a
-        // transform would move the page's fixed key bar while it ran.
-        gaAppear: { from: { opacity: 0.6 }, to: { opacity: 1 } },
         slideUp: { from: { opacity: 0, transform: 'translateY(10px)' }, to: { opacity: 1, transform: 'translateY(0)' } },
         scaleIn: { from: { opacity: 0, transform: 'scale(.97) translateY(4px)' }, to: { opacity: 1, transform: 'scale(1) translateY(0)' } },
         pulseSoft: { '0%,100%': { opacity: 1 }, '50%': { opacity: .55 } },
@@ -149,7 +144,6 @@ export default {
       },
       animation: {
         fadeIn: 'fadeIn .18s cubic-bezier(0.32,0.72,0,1)',
-        gaAppear: 'gaAppear .12s cubic-bezier(0.32,0.72,0,1)',
         slideUp: 'slideUp .26s cubic-bezier(0.32,0.72,0,1)',
         scaleIn: 'scaleIn .22s cubic-bezier(0.32,0.72,0,1)',
         pulseSoft: 'pulseSoft 1.8s ease-in-out infinite',
