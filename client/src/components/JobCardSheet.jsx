@@ -29,6 +29,8 @@ import { DRIP_OFF_PLATE_SIZE, dripPlateStateLabel, hasDripOffCoating } from '../
 import JobCardFluenceRx from './fluence/JobCardFluenceRx.jsx';
 import JobCardPartsBand from './JobCardPartsBand.jsx';
 import { PASTING_NO_BOARD_TEXT, printedSpecGroups } from '../lib/cartonParts.js';
+import { cardUnitMismatch } from '../lib/sheetUnits.js';
+import UnitMismatchBanner from './UnitMismatchBanner.jsx';
 
 // One group inside the single spec block: a faint full-width caption, then its
 // fields on the shared 4-column grid. Captions keep the merged block scannable
@@ -77,6 +79,12 @@ export default function JobCardSheet({ jc }) {
   // per carton. Every other card prints exactly as it did.
   const pasting = !!jc.is_assembly;
   const qtyUnit = jc.part_of_line_id ? 'pcs' : 'cartons';
+  // CI-JC-0991: the card printed "1:1" beside "No. of Cuts 2". When the sheet
+  // figures do not add up the card prints the red banner INSTEAD of them —
+  // a cutter must not be able to read a number off a card that contradicts
+  // itself (lib/sheetUnits.js).
+  const unitMismatch = pasting ? null : cardUnitMismatch(jc);
+  const MASKED = 'DO NOT CUT — see red banner';
 
   // The cut plan rows behind the Board & cutting plan block — every job with a
   // cutting stage gets them, single-board included, so the operator executes
@@ -172,7 +180,7 @@ export default function JobCardSheet({ jc }) {
     ]] : []),
     ['Print Sheet', jc.child_l ? `${jc.child_l}×${jc.child_w}"` : '—'],
     ['Ups / Print Sheet', jc.ups],
-    ['Print Sheets / Parent', yieldTxt],
+    ['Print Sheets / Parent', unitMismatch ? MASKED : yieldTxt],
   ];
   const planning = [
     ['Ordered Qty', `${fmt.num(jc.line_qty)} ${qtyUnit}`],
@@ -182,7 +190,7 @@ export default function JobCardSheet({ jc }) {
     ['Qty Produced', jc.qty_produced ? `${fmt.num(jc.qty_produced)} ${qtyUnit}` : '—'],
     // A pasting card issues no parent sheets: what it starts with is the cartons
     // its parts make together — its planned sets.
-    pasting ? ['Cartons to Paste', fmt.num(jc.qty_planned)] : ['Parent Sheets Issued', fmt.num(jc.sheets_issued)],
+    pasting ? ['Cartons to Paste', fmt.num(jc.qty_planned)] : ['Parent Sheets Issued', unitMismatch ? MASKED : fmt.num(jc.sheets_issued)],
     ['Sheets Required', jc.sheets_required != null ? fmt.num(jc.sheets_required) : '—'],
     // The press AND who is on it. Print Planning assigns both together, so a
     // card naming the machine without the operator sends the floor asking.
@@ -305,6 +313,8 @@ export default function JobCardSheet({ jc }) {
         </div>
       </div>
 
+      <UnitMismatchBanner mismatch={unitMismatch} className="mt-4" />
+
       {/* Job Specification — ALL of it, at the top, board first. */}
       <div className="mt-5">
         <div className="jc-caphead mb-2 flex items-baseline justify-between border-b-2 border-gray-300 pb-1">
@@ -348,6 +358,11 @@ export default function JobCardSheet({ jc }) {
               : ' — this job runs on its master board.'}
           </div>
 
+          {unitMismatch ? (
+            <div className="mt-2 text-sm font-black uppercase text-red-700">
+              Cutting plan withheld — the sheet figures do not add up. Do not cut; call Planning.
+            </div>
+          ) : (<>
           {/* On a phone the seven columns pan inside jc-xscroll rather than
               reflow — squeezed to 340px an auto table drives every column to
               min-content and reads as broken. The printed column set is kept. */}
@@ -423,6 +438,7 @@ export default function JobCardSheet({ jc }) {
               })}
             </div>
           )}
+          </>)}
 
           {board?.issuedElsewhere.map(m => (
             <div key={m.material_id} className="mt-1 text-xs font-bold text-gray-900">

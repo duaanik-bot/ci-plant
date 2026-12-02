@@ -4,6 +4,8 @@ import { deferPushToUsers, pushPayload } from './push.js';
 import { toolingDetail, toolingGateOk } from './tooling-gate.js';
 import { rollupRuns, receiptFor } from './stage-runs.js';
 import { mixBalance } from './board-mix.js';
+import { missingSizes, sheetUnitsVerdict, SHEET_UNITS } from './sheet-units.js';
+import { OVER_ISSUE_CONFIRM_PCT } from './over-issue.js';
 import { planWriteOn } from './stock-writeon.js';
 import { looseAfter, looseFloor } from './packet-plan.js';
 import { issuableFor, stockHoldBudget } from './board-allocation.js';
@@ -622,6 +624,33 @@ export function childFit(parent, child) {
     sized: true,
     basis,
   };
+}
+
+// childFit for anything that WRITES a parent figure or mints a card. childFit
+// itself answers an unsized pair with { count: 1, sized: false } so reads (the
+// readiness dot, the mix panel, the printed card) degrade softly — and that
+// soft 1 is exactly what CI-JC-0991 locked: SW-066 had no child size on 25 Nov,
+// the plan wrote 2,725 child → 2,725 parent, and 1,362 parent sheets of FBB
+// went to the floor that the job never needed. Nothing may be locked, re-
+// derived or minted on a guess, so this refuses instead, naming the product and
+// the size that is missing. `what` is the verb the refusal speaks ("lock this
+// plan", "create the job card").
+export function sizedFit(parent, child, ref = null, what = 'lock this plan') {
+  const fit = childFit(parent, child);
+  const who = ref ? `${ref}: ` : '';
+  if (!fit.sized) {
+    const miss = missingSizes(parent, child);
+    throw Object.assign(new Error(`${who}cannot ${what} — ${miss.join(' and ') || 'a sheet size'} is not on file, `
+      + 'so the cuts per parent sheet cannot be worked out. Enter it on the Product Master (or in the cut plan) first; '
+      + 'without it the plan would issue one parent sheet per print sheet.'),
+      { status: 409, body: { code: 'SHEET_UNSIZED', missing: miss } });
+  }
+  if (!(fit.count > 0)) {
+    throw Object.assign(new Error(`${who}cannot ${what} — a ${+parent.sheet_l}×${+parent.sheet_w}" parent cannot yield a `
+      + `${+child.child_l}×${+child.child_w}" print sheet. Fix the sizes on the Product Master or in the cut plan.`),
+      { status: 409, body: { code: 'SHEET_UNSIZED' } });
+  }
+  return fit;
 }
 
 // The plant's own name for childFit's count is "cuts" — the floor never says
@@ -2418,7 +2447,11 @@ export async function releaseFgConsumption({ lineId, consumptionId }, qc, oc, us
     const product = effectiveProduct(master, fresh);
     const board = await oc('SELECT * FROM materials WHERE id=$1', [product.board_material_id]);
     const sheets = sheetsRequired(product, netProduceQty(fresh));
-    const fit = childFit(board, product);
+    // Measured on the sheet the lock cut on (cuttingParent, not the bare
+    // board — the lock honours a declared parent trim), and sized or refused:
+    // a re-plan must not quietly turn a locked plan 1:1 (CI-JC-0991).
+    const fit = sizedFit(cuttingParent(product, board), product,
+      product.code || product.name, 're-work the board requirement');
     await qc('UPDATE order_lines SET sheets_required=$1, parent_sheets_required=$2 WHERE id=$3',
       [sheets, parentSheetsRequired(sheets, fit.count), fresh.id]);
     await clearMixPlan(line.id, qc, user,
@@ -2482,7 +2515,11 @@ export async function consumeFgLot({ line, lotId, qty, remarks = null }, qc, oc,
     const product = effectiveProduct(master, fresh);
     const board = await oc('SELECT * FROM materials WHERE id=$1', [product.board_material_id]);
     const sheets = sheetsRequired(product, netProduceQty(fresh));
-    const fit = childFit(board, product);
+    // Measured on the sheet the lock cut on (cuttingParent, not the bare
+    // board — the lock honours a declared parent trim), and sized or refused:
+    // a re-plan must not quietly turn a locked plan 1:1 (CI-JC-0991).
+    const fit = sizedFit(cuttingParent(product, board), product,
+      product.code || product.name, 're-work the board requirement');
     await qc('UPDATE order_lines SET sheets_required=$1, parent_sheets_required=$2 WHERE id=$3',
       [sheets, parentSheetsRequired(sheets, fit.count), fresh.id]);
     // Same invariant as plan-save: a mix row's ups/covers are frozen
@@ -2924,6 +2961,153 @@ export function ownHoldQty({ holds = [], line } = {}) {
   return holds.filter(ownsHold(line)).reduce((s, h) => s + Number(h.qty || 0), 0);
 }
 
+// THE SHEET-UNIT CHECK FOR A JOB CARD THAT EXISTS — the one function card
+// mint, finalise, cutting start (the store issue) and the card's own GET all
+// ask, so the gate and the printed banner can never judge by different rules.
+//
+// It re-measures the card against the LIVE master and board, never the stored
+// plan: CI-JC-0991's card carried "1 cut" and 2,725 parent sheets because the
+// plan was locked while SW-066 had no child size — every stored figure agreed
+// with every other, and only a fresh measurement disagrees. Checks:
+//   • the cut count can be worked out at all (both sizes on file)
+//   • the card's children_per_parent is the cut the board gives today
+//   • a single job's locked parent figure still matches its print sheets
+//   • the card's parent sheets × cuts covers the print sheets and is not over
+//     by more than the over-issue alarm's own free band (15%), unless the
+//     excess is a recorded decision (an answered over-issue alarm, an issued
+//     extra-sheet request, a run issue override)
+//   • the area cross-check (sheet-units.js), independent of childFit
+// Parent-sheet counts are judged only until cutting completes: from then on
+// sheets_issued is the parents actually cut (production.js cutting variance),
+// a fact rather than a plan. The cut count and the area are judged always.
+//
+// Not judged (returns null): a card split off a run after die cutting and a
+// carton's pasting card — both count CARTONS in sheets_issued — and any card
+// with no cutting stage. A board mix is judged by its rows' own cuts.
+export async function cardSheetUnits(jcId, qc = q, oc = one) {
+  const jc = await oc('SELECT * FROM job_cards WHERE id=$1', [jcId]);
+  if (!jc || jc.parent_job_card_id || jc.is_assembly) return null;
+  const cutting = await oc(
+    `SELECT status FROM job_stages WHERE job_card_id=$1 AND stage='cutting' ORDER BY seq LIMIT 1`, [jc.id]);
+  if (!cutting) return null;
+  const cutDone = cutting.status === 'completed';
+  const lines = jc.order_line_id
+    ? [await oc('SELECT * FROM order_lines WHERE id=$1', [jc.order_line_id])].filter(Boolean)
+    : jc.gang_run_id ? await qc('SELECT * FROM order_lines WHERE gang_run_id=$1 ORDER BY id', [jc.gang_run_id]) : [];
+  if (!lines.length) return null;
+  const gang = jc.gang_run_id ? await oc('SELECT * FROM gang_runs WHERE id=$1', [jc.gang_run_id]) : null;
+  const ids = lines.map(l => l.id);
+  const effs = [];
+  for (const l of lines) {
+    const m = await oc('SELECT * FROM products WHERE id=$1', [l.product_id]);
+    effs.push(m ? effectiveProduct(m, l) : null);
+  }
+  if (effs.some(e => !e)) return null;
+  const ref = `${jc.jc_number} (${effs[0].code || effs[0].name}${lines.length > 1 ? ` +${lines.length - 1}` : ''})`;
+  const childSheets = lines.reduce((s, l) => s + (Number(l.sheets_required) || 0), 0);
+
+  // Recorded decisions that may lift the card above its exact figure.
+  const decided = await oc(`
+    SELECT (EXISTS (SELECT 1 FROM audit_log WHERE action='over_issue_confirmed'
+                      AND ((entity='job_card' AND entity_id=$1)
+                        OR (entity='order_line' AND entity_id = ANY($2::int[]))
+                        OR (entity='gang_run' AND entity_id=$3)))
+         OR EXISTS (SELECT 1 FROM extra_sheet_requests WHERE job_card_id=$1 AND status='issued')) AS yes`,
+    [jc.id, ids, jc.gang_run_id ?? -1]);
+  const override = gang?.issue_parent_sheets != null;
+  const allowanceFor = expected => (decided?.yes || override)
+    ? Number.MAX_SAFE_INTEGER
+    : Math.floor(Math.max(0, expected) * OVER_ISSUE_CONFIRM_PCT / 100);
+
+  // A board mix: each row cuts at its own chosen count, so the rows together
+  // must cover the print sheets. Issued rows are the truth once confirmed.
+  let rows = [];
+  for (const id of ids) rows.push(...await mixFor(id, 'issued', qc));
+  if (!rows.length) for (const id of ids) rows.push(...await mixFor(id, 'plan', qc));
+  if (rows.length) {
+    const problems = [];
+    const covers = rows.reduce((s, r) => s + Number(r.sheets || 0) * Math.max(0, Number(r.ups) || 0), 0);
+    if (!cutDone && childSheets > 0 && covers + 1e-6 < childSheets) {
+      problems.push({ code: 'mix_short',
+        text: `the board mix cuts ${Math.round(covers).toLocaleString('en-IN')} print sheets for a job that needs ${childSheets.toLocaleString('en-IN')}` });
+    }
+    return { ok: !problems.length, problems, ref, mix: true, cut_done: cutDone,
+      message: problems.length ? `UNIT MISMATCH — ${ref}: ${problems.map(x => x.text).join('; ')}` : null };
+  }
+
+  const board = await oc('SELECT * FROM materials WHERE id=$1', [effs[0].board_material_id]);
+  const coPrinted = gang && gang.kind !== 'merge' && gang.layout_mode === 'shared';
+  let parent, child;
+  if (coPrinted) {
+    const ov = lines[0].spec_override
+      ? (typeof lines[0].spec_override === 'string' ? JSON.parse(lines[0].spec_override) : lines[0].spec_override) : {};
+    parent = board || {};
+    child = { child_l: ov.child_l, child_w: ov.child_w };
+  } else {
+    parent = cuttingParent(effs[0], board);
+    child = effs[0];
+  }
+  const liveFit = childFit(parent, child);
+  const extra = [];
+
+  // A separate-layout gang imposes each member on its own: the card's single
+  // cut describes the lead, so the members are judged one by one on their
+  // own stored figures, and the card against their sum.
+  const separate = gang && gang.kind !== 'merge' && !coPrinted && lines.length > 1;
+  if (separate) {
+    let expectedSum = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const b = await oc('SELECT * FROM materials WHERE id=$1', [effs[i].board_material_id]);
+      const pr = cuttingParent(effs[i], b);
+      const f = childFit(pr, effs[i]);
+      const c = Number(lines[i].sheets_required) || 0;
+      const v = sheetUnitsVerdict({ childSheets: c, parentSheets: cutDone || override ? null : lines[i].parent_sheets_required,
+        cpp: f.sized ? f.count : 1, liveFit: f, parent: pr, child: effs[i] });
+      for (const pb of v.problems) extra.push({ ...pb, text: `line ${lines[i].id} (${effs[i].code || effs[i].name}): ${pb.text}` });
+      if (f.sized && c > 0) expectedSum += Math.ceil(c / f.count);
+    }
+    const v = sheetUnitsVerdict({ childSheets: 1, parentSheets: null, cpp: jc.children_per_parent,
+      liveFit, parent, child });
+    const problems = [...v.problems.filter(pb => pb.code !== 'area_high' && pb.code !== 'area_low'), ...extra];
+    if (!cutDone && expectedSum > 0) {
+      const issued = Number(jc.sheets_issued) || 0;
+      if (issued < expectedSum) problems.push({ code: 'parents_short',
+        text: `${issued.toLocaleString('en-IN')} parent sheets on the card, short of the ${expectedSum.toLocaleString('en-IN')} its members need` });
+      else if (issued > expectedSum + allowanceFor(expectedSum)) problems.push({ code: 'parents_over',
+        text: `${issued.toLocaleString('en-IN')} parent sheets on the card for members that need ${expectedSum.toLocaleString('en-IN')}` });
+    }
+    return { ok: !problems.length, problems, ref, cut_done: cutDone, live_cpp: liveFit.sized ? liveFit.count : null,
+      message: problems.length ? `UNIT MISMATCH — ${ref}: ${problems.map(x => x.text).join('; ')}` : null };
+  }
+
+  // One pile: a single job, a combined run, or a co-printed run.
+  const expected = liveFit.sized && childSheets > 0 ? Math.ceil(childSheets / liveFit.count) : null;
+  if (!jc.gang_run_id && !cutDone && liveFit.sized) {
+    const stored = lines[0].parent_sheets_required;
+    if (stored != null && expected != null && Number(stored) !== expected) {
+      extra.push({ code: 'plan_stale',
+        text: `the locked plan says ${Number(stored).toLocaleString('en-IN')} parent sheets, but ${childSheets.toLocaleString('en-IN')} print sheets at ${liveFit.count} cuts per parent need ${expected.toLocaleString('en-IN')}` });
+    }
+  }
+  const v = sheetUnitsVerdict({
+    ref, childSheets, parentSheets: cutDone ? null : jc.sheets_issued, cpp: jc.children_per_parent,
+    liveFit, parent, child, allowance: allowanceFor(expected ?? 0),
+  });
+  const problems = [...extra, ...v.problems];
+  return { ok: !problems.length, problems, ref, cut_done: cutDone,
+    live_cpp: liveFit.sized ? liveFit.count : null, expected_parents: expected, area_ratio: v.area_ratio,
+    message: problems.length ? `UNIT MISMATCH — ${ref}: ${problems.map(x => x.text).join('; ')}` : null };
+}
+
+// Refuse when cardSheetUnits says the card does not add up. `advice` names the
+// next move for whoever is at the screen.
+export async function assertCardSheetUnits(jcId, qc, oc, advice) {
+  const v = await cardSheetUnits(jcId, qc, oc);
+  if (!v || v.ok) return v;
+  throw Object.assign(new Error(`${v.message}. ${advice}`),
+    { status: 409, body: { code: SHEET_UNITS, sheet_units: v } });
+}
+
 export async function readiness(line, oc = one, ctx = null) {
   const master = ctx
     ? ctx.products.get(line.product_id)
@@ -3123,6 +3307,7 @@ export async function readiness(line, oc = one, ctx = null) {
     needed_sheets: needed,                 // child print sheets
     parent_needed: parentNeeded,           // parent sheets to issue
     children_per_parent: fit.count,
+    fit_sized: fit.sized,                  // false → the 1 above is a guess (CI-JC-0991)
     parent_size: fit.sized ? `${parent.sheet_l}×${parent.sheet_w}"` : null,
     child_size: fit.sized ? `${product.child_l}×${product.child_w}"` : null,
     cut_waste_pct: fit.waste_pct,
@@ -3815,6 +4000,13 @@ export async function createJobCardForLine(lineId, qc, oc, user = null) {
 
   const master = await oc('SELECT * FROM products WHERE id=$1', [line.product_id]);
   const product = effectiveProduct(master, line);
+  // No card on a guessed cut: readiness() degrades an unsized pair to 1, and
+  // that 1 would be stamped as children_per_parent (CI-JC-0991, minted 26 Nov
+  // while SW-066 still had no child size).
+  if (!gate.fit_sized) {
+    const b = await oc('SELECT * FROM materials WHERE id=$1', [product.board_material_id]);
+    sizedFit(cuttingParent(product, b), product, product.code || product.name, 'create the job card');
+  }
   const jc_number = await nextNumber('CI-JC-', 'job_cards', 'jc_number', oc);
   const [jc] = await qc(
     `INSERT INTO job_cards (jc_number, order_line_id, product_id, machine_id, qty_planned, sheets_issued, children_per_parent)
@@ -3827,6 +4019,10 @@ export async function createJobCardForLine(lineId, qc, oc, user = null) {
     await qc('INSERT INTO job_stages (job_card_id, seq, stage, unit) VALUES ($1,$2,$3,$4)',
       [jc.id, i + 1, stages[i].stage, stages[i].unit]);
   }
+  // The minted card, re-measured against the live master and board before
+  // the transaction commits — the stored plan is not trusted (CI-JC-0991).
+  await assertCardSheetUnits(jc.id, qc, oc,
+    'Re-lock the plan in Planning (the sizes, ups or board changed after it was locked, or it was locked without a size), then create the job card again.');
   const pending = [];
   // Same root fact readiness-light.js now names correctly: material_pending
   // can only be true for a mix when it is BALANCED (an unbalanced mix always
@@ -3973,6 +4169,8 @@ export async function createJobCardForGang(gangRunId, qc, oc, user = null) {
     await qc('INSERT INTO job_stages (job_card_id, seq, stage, unit) VALUES ($1,$2,$3,$4)',
       [jc.id, i + 1, canonical[i].stage, canonical[i].unit]);
   }
+  await assertCardSheetUnits(jc.id, qc, oc,
+    'Re-lock the run in Planning, then create the job card again.');
   await audit('job_card', jc.id, 'create_gang_parent',
     `${jc_number}${gang?.gang_number ? ` for ${gang.gang_number}` : ''}: ${lines.length} jobs bound until die cutting`,
     qc, user);
@@ -4078,6 +4276,8 @@ export async function createJobCardForMergeRun(runId, qc, oc, user = null) {
     await qc('INSERT INTO job_stages (job_card_id, seq, stage, unit) VALUES ($1,$2,$3,$4)',
       [jc.id, i + 1, stages[i].stage, stages[i].unit]);
   }
+  await assertCardSheetUnits(jc.id, qc, oc,
+    'Re-lock the run in Planning, then create the job card again.');
   await audit('job_card', jc.id, 'create_merge_run',
     `${jc_number} for ${run?.gang_number || 'combined run'}: ${lines.length} sales orders as one run — no split`,
     qc, user);

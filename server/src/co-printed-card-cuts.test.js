@@ -60,6 +60,15 @@ function pushCard({ gang, board, products, lines }) {
     if (/^SELECT \* FROM order_lines WHERE id=\$1/.test(s)) return byId(lines, p[0]);
     if (/pg_advisory_xact_lock/.test(s)) return {};
     if (/^SELECT jc_number AS n FROM job_cards/.test(s)) return null;
+    // The post-mint sheet-unit check (helpers.js cardSheetUnits) reads the
+    // card it just inserted back, its cutting stage, and recorded decisions.
+    if (/^SELECT \* FROM job_cards WHERE id=\$1/.test(s)) {
+      const p0 = inserts[0];
+      return p0 ? { id: 9001, jc_number: p0[0], order_line_id: null, gang_run_id: p0[1], product_id: p0[2],
+        sheets_issued: p0[5], children_per_parent: p0[6], parent_job_card_id: null, is_assembly: false } : null;
+    }
+    if (/^SELECT status FROM job_stages WHERE job_card_id=\$1 AND stage='cutting'/.test(s)) return { status: 'pending' };
+    if (/over_issue_confirmed/.test(s)) return { yes: false };
     unknown.push(s.slice(0, 90));
     return null;
   };
@@ -70,6 +79,8 @@ function pushCard({ gang, board, products, lines }) {
     if (/^INSERT INTO job_cards/.test(s)) { inserts.push(p); return [{ id: 9001 }]; }
     if (/^INSERT INTO job_stages/.test(s)) return [];
     if (/^INSERT INTO audit_log/.test(s)) return [];
+    if (/^SELECT \* FROM order_lines WHERE gang_run_id=\$1 ORDER BY id/.test(s)) return lines.map(l => ({ ...l }));
+    if (/FROM job_board_mix jbm/.test(s)) return [];
     unknown.push('qc: ' + s.slice(0, 90));
     return [];
   };
@@ -95,26 +106,41 @@ test('behaviour: a co-printed card carries its lock\'s 2 cuts; a separate-layout
   assert.equal(shared.error, undefined);
   assert.deepEqual(shared.unknown, []);
   assert.equal(shared.cpp, 2);
+  // A separate-layout run locks each member on its own parent (20×38 → 1 cut),
+  // so each member's plan is 1,300 parents for 1,300 print sheets.
+  const own = { spec_override: null, parent_sheets_required: 1300 };
   const separate = await pushCard({ gang: { ...GANG, layout_mode: 'separate' }, board: BOARD380, products: PRODUCTS,
-    lines: [line(328, 157, { spec_override: null }), line(394, 216, { spec_override: null })] });
+    lines: [line(328, 157, own), line(394, 216, own)] });
+  assert.equal(separate.error, undefined);
   assert.deepEqual(separate.unknown, []);
   assert.equal(separate.cpp, 1);
 });
 
-test('behaviour: an unsized board or a child bigger than the board gives the lock\'s clamp, 1', async () => {
+test('behaviour: a separate-layout card on the co-printed figures is refused — 650 parents at 1 cut cannot make 1,300', async () => {
+  const wrong = await pushCard({ gang: { ...GANG, layout_mode: 'separate' }, board: BOARD380, products: PRODUCTS,
+    lines: [line(328, 157, { spec_override: null }), line(394, 216, { spec_override: null })] });
+  assert.match(wrong.error, /^409 UNIT MISMATCH/);
+  assert.match(wrong.error, /short/);
+});
+
+// CI-JC-0991: the clamp to 1 is a GUESS, and a card may no longer be minted
+// on one. The lock already refuses these pairs (sizedFit); the card refuses
+// them too, rather than stamping the 1.
+test('behaviour: an unsized board or a child bigger than the board is REFUSED, never clamped to 1', async () => {
   const unsized = await pushCard({ gang: GANG, board: { id: 380, name: 'placeholder', sheet_l: null, sheet_w: null },
     products: [master(157, 'FP-157', { parent_l: 25, parent_w: 36, child_l: 12, child_w: 18 }),
                master(216, 'FP-216', { parent_l: 25, parent_w: 36, child_l: 12, child_w: 18 })],
     lines: [line(328, 157, { spec_override: JSON.stringify({ child_l: 12, child_w: 18 }) }),
             line(394, 216, { spec_override: JSON.stringify({ child_l: 12, child_w: 18 }) })] });
   assert.deepEqual(unsized.unknown, []);
-  assert.equal(unsized.cpp, 1);
+  assert.match(unsized.error, /^409 UNIT MISMATCH/);
+  assert.match(unsized.error, /parent sheet size/);
   const tooBig = await pushCard({ gang: GANG, board: BOARD380,
     products: [master(157, 'FP-157', { parent_l: null, parent_w: null }), master(216, 'FP-216', { parent_l: null, parent_w: null })],
     lines: [line(328, 157, { spec_override: JSON.stringify({ child_l: 30, child_w: 40 }) }),
             line(394, 216, { spec_override: JSON.stringify({ child_l: 30, child_w: 40 }) })] });
   assert.deepEqual(tooBig.unknown, []);
-  assert.equal(tooBig.cpp, 1);
+  assert.match(tooBig.error, /^409 UNIT MISMATCH/);
 });
 
 test('behaviour: a co-printed run with its layout pending still refuses the push', async () => {

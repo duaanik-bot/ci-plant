@@ -123,7 +123,9 @@ test('every re-derive and display site measures on cuttingParent', () => {
     'reDeriveMemberSheets rewrites a locked plan after a qty/ups edit');
   assert.match(src('gangs.js'), /childFit\(cuttingParent\(eff, board\), eff\)/,
     'gangMixContext quotes planned_ups — its own comment demands it agree with the gate');
-  assert.match(src('production.js'), /childFit\(cuttingParent\(eff, board\), eff\)/,
+  // sizedFit since CI-JC-0991: the same cuttingParent measurement, refusing an
+  // unsized pair instead of re-deriving it 1:1.
+  assert.match(src('production.js'), /(?:childFit|sizedFit)\(cuttingParent\(eff, board\), eff[,)]/,
     'the job-card amendment re-derives a plan mid-production');
   for (const f of ['gangs.js', 'production.js']) {
     assert.doesNotMatch(src(f), /childFit\(effectiveParent\(eff, board\), eff\)/,

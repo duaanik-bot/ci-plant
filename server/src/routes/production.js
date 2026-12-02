@@ -6,7 +6,7 @@
 // - final stage completion closes the job, credits FG, feeds dispatch
 import { Router } from 'express';
 import { q, one, tx } from '../db.js';
-import { audit, notify, nextNumber, GANG_ANCHOR_LINE, GANG_RUN_MATES_LATERAL, MIX_CUTS_LATERAL, BOARD_MIX_POSITION_LATERAL, outputNumberSql, setLineStatus, consumeFifo, assertFreeToIssue, mixFor, consumeMixHolds, consumeCoverHolds, consumeDrawnHolds, releaseUndrawnPlanLockHolds, clearMixPlan, fgReceipt, createJobCardForLine, splitGangParentJob, shouldSplitAtDieCut, closeRunLines, reopenRunLines, lineIdsClosedBy, clawBackFgReceipt, dispatchedLinesBlockingReverse, findOrCreateLeftoverMaster, finaliseBlock, reopenBlock, printReverseBlockers, printQueueEditBlock, adjustBoardStock, recalcStageFromRuns, upstreamAvailable, stageReceipt, previousStage, pressOverride, sheetsRequired, netProduceQty, cuttingParent, childFit, cutLayout, parentSheetsRequired, readiness, readinessBatch, stageReversePlan, sendStageBack, reverseNeedsApprover, pullBackToJobCard, stampBoardState, stampPlateState, splitGangReverseBlock, pastingCardPullBackRefusal } from '../helpers.js';
+import { audit, notify, nextNumber, GANG_ANCHOR_LINE, GANG_RUN_MATES_LATERAL, MIX_CUTS_LATERAL, BOARD_MIX_POSITION_LATERAL, outputNumberSql, setLineStatus, consumeFifo, assertFreeToIssue, mixFor, consumeMixHolds, consumeCoverHolds, consumeDrawnHolds, releaseUndrawnPlanLockHolds, clearMixPlan, fgReceipt, createJobCardForLine, splitGangParentJob, shouldSplitAtDieCut, closeRunLines, reopenRunLines, lineIdsClosedBy, clawBackFgReceipt, dispatchedLinesBlockingReverse, findOrCreateLeftoverMaster, finaliseBlock, reopenBlock, printReverseBlockers, printQueueEditBlock, adjustBoardStock, recalcStageFromRuns, upstreamAvailable, stageReceipt, previousStage, pressOverride, sheetsRequired, netProduceQty, cuttingParent, childFit, sizedFit, cutLayout, parentSheetsRequired, readiness, cardSheetUnits, assertCardSheetUnits, readinessBatch, stageReversePlan, sendStageBack, reverseNeedsApprover, pullBackToJobCard, stampBoardState, stampPlateState, splitGangReverseBlock, pastingCardPullBackRefusal } from '../helpers.js';
 import { rowCovers } from '../board-mix.js';
 import { effectiveProduct } from '../helpers.js';
 import { overIssueAuditText, overIssueRefusal } from '../over-issue-gate.js';
@@ -676,6 +676,9 @@ r.get('/job-cards/:id', async (req, res, next) => {
     await attachBoardMix(jc);
     await attachTools(jc);
     await attachCartonParts(jc);
+    // The card prints a red UNIT MISMATCH banner off this (JobCardSheet.jsx) —
+    // the same judgement the gates above refuse by, so paper and server agree.
+    jc.sheet_units = await cardSheetUnits(jc.id, q, one);
     res.json(jc);
   } catch (e) { next(e); }
 });
@@ -807,6 +810,11 @@ r.post('/job-cards/:id/finalise', canPlan, async (req, res, next) => {
       if (!jc) throw Object.assign(new Error('Job card not found'), { status: 404 });
       const block = finaliseBlock(jc);
       if (block) throw Object.assign(new Error(block), { status: 409 });
+      // Re-measured on the live master: a size or board edited between mint and
+      // finalise must not reach the floor on the old cut (CI-JC-0991 was
+      // finalised 96 seconds after it was minted, on a guessed 1 cut).
+      await assertCardSheetUnits(jc.id, qc, oc,
+        'Re-lock the plan in Planning and create the card again, or correct the Product Master, before finalising.');
       await qc('UPDATE job_cards SET finalised_at=now() WHERE id=$1', [req.params.id]);
       await audit('job_card', +req.params.id, 'finalised', 'Job card finalised', qc, req.user.name);
       finalised = jc;
@@ -966,7 +974,9 @@ r.post('/job-cards/:id/amend', canPlan, async (req, res, next) => {
             // send anywhere, so it cannot refuse — but it rewrites
             // parent_sheets_required, and that figure must be measured on the
             // same sheet as the children_per_parent already stamped on the card.
-            const fit = childFit(cuttingParent(eff, board), eff);
+            // Sized or refused — an amendment must not re-derive a 1:1 plan
+            // off a master that has lost a size (CI-JC-0991).
+            const fit = sizedFit(cuttingParent(eff, board), eff, eff.code || eff.name, 'amend this job');
             const parentSheets = parentSheetsRequired(sheets, fit.count);
             await qc('UPDATE order_lines SET sheets_required=$1, parent_sheets_required=$2 WHERE id=$3',
               [sheets, parentSheets, line.id]);
@@ -1388,6 +1398,14 @@ r.post('/job-stages/:id/start', canRun, async (req, res, next) => {
         // and die-cut on the part cards (carton-parts.js).
         qtyIn = jc.qty_planned ?? jc.sheets_issued;
       } else if (!prev) {
+        // THE STORE ISSUE. Board leaves the warehouse at this start, so the card
+        // is judged once more against the live master and board: the cut count,
+        // the parent sheets against the print sheets (anything past the
+        // over-issue alarm's 15% needs that alarm answered, or an issued
+        // extra-sheet request), and the area cross-check. CI-JC-0991 drew
+        // 2,725 parent sheets here for a job that needed 1,363.
+        await assertCardSheetUnits(jc.id, qc, oc,
+          'DO NOT CUT — call Planning: the plan must be re-locked before any board is issued.');
         qtyIn = jc.sheets_issued;
         // Issue the line's EFFECTIVE board — a warehouse pick made in the
         // planning engine (spec_override) must be what cutting consumes. A

@@ -8,14 +8,15 @@ import { q, one, tx } from '../db.js';
 import {
   audit, clearMixPlan, mixFor, replaceMixPlan, nextNumber, lockDocNumber, sheetsRequired, netProduceQty,
   availableQty, memberParentSheets, requestChangesCut, keepParentOffImpossibleMaster, masterParentCannotStay, parentFitsBoard, pinParentOnMasterClear,
-  effectiveProduct, effectiveParent, cuttingParent, planLockParent, childFit, parentSheetsRequired, setLineStatus, forceLineStatus,
+  effectiveProduct, effectiveParent, cuttingParent, planLockParent, childFit, sizedFit, parentSheetsRequired, setLineStatus, forceLineStatus,
   EFF_BOARD_ID, boardClaimLines, reverseChainPreview, unwindJobCardOffFloor,
-  readiness, chosenCutsValid, chosenStrips, leftoverStrips, bankRunLeftover, unbankRunLeftover,
+  readiness, assertCardSheetUnits, chosenCutsValid, chosenStrips, leftoverStrips, bankRunLeftover, unbankRunLeftover,
   bankPlanningLeftover, unbankPlanningLeftover, boardHoldCaps, releasePlanLockHolds,
   DEFAULT_WASTAGE_SHEETS,
 } from '../helpers.js';
 import { mixBalance, rowCovers, substitutionFlags, DEFAULT_MIX_REASON } from '../board-mix.js';
 import { overIssueAuditText, overIssueRefusal } from '../over-issue-gate.js';
+import { assertSheetUnits } from '../sheet-units.js';
 import { sheetYield } from '../over-issue.js';
 import { splitMixAcrossMembers, splitScaledMixAcrossMembers, runMixFromMembers, pressingOnPlanned } from '../gang-mix.js';
 import { rankBoardMatches } from '../smartmatch.js';
@@ -1409,11 +1410,17 @@ r.post('/gang-runs/:id/plan', canPlan, async (req, res, next) => {
         // the gang actually buys. CI-GANG-0010's lead carried a 23×36 solo
         // trim that fits the 18×25 child once, and the lock priced the run at
         // 1,200 parent when the shared 25×36 board cuts it twice — 600.
-        const fit = childFit(board, { child_l: child.l, child_w: child.w });
+        // Sized or refused (CI-JC-0991): a board with no sheet size would
+        // count 1 cut and lock the whole run in print sheets.
+        const fit = sizedFit(board, { child_l: child.l, child_w: child.w }, gang.gang_number,
+          draft ? 'save this run plan' : 'lock this run');
         // Same (board, child) pair, so the strip the planner ticked is cut out
         // of the very sheet this fit was struck on.
         loBasis = runLeftoverBasis(gang, board, { sharedChild: child });
         const runParent = parentSheetsRequired(run.run_child, fit.count);
+        // The run as ONE pile: the shared child on the board's own sheet.
+        assertSheetUnits({ ref: gang.gang_number, childSheets: run.run_child, parentSheets: runParent,
+          cpp: fit.count, liveFit: fit, parent: board, child: { child_l: child.l, child_w: child.w } });
         const childShares = splitProportional(run.run_child, lines.map((l2, i) => ({ id: l2.id, ups: effs[i].ups })));
         const parentShares = splitProportional(runParent, lines.map((l2, i) => ({ id: l2.id, ups: effs[i].ups })));
         for (let i = 0; i < lines.length; i++) {
@@ -1453,7 +1460,9 @@ r.post('/gang-runs/:id/plan', canPlan, async (req, res, next) => {
         // named — a run refusal that says only "some parent is impossible"
         // sends the planner hunting through eight lines.
         const parent = planLockParent(eff, board, `line ${line.id}`);
-        const fit = childFit(parent, eff);
+        // Sized or refused, member by member, naming the member (CI-JC-0991).
+        const memberRef = `${gang.gang_number} · line ${line.id} (${eff.code || eff.name})`;
+        const fit = sizedFit(parent, eff, memberRef, draft ? 'save this run plan' : 'lock this run');
         // A COMBINED run is one product, so the lead member's parent IS the
         // run's — the same effectiveParent the mix arm's runParent uses. A
         // separate-layout gang leaves this null: N members, N impositions, so
@@ -1463,6 +1472,8 @@ r.post('/gang-runs/:id/plan', canPlan, async (req, res, next) => {
         const w_i = i === 0 ? (wastage ?? line.wastage_sheets ?? 0) : 0;
         const sheets = sheetsRequired(eff, netProduceQty(line), w_i);
         const parentSheets = parentSheetsRequired(sheets, fit.count);
+        assertSheetUnits({ ref: memberRef, childSheets: sheets, parentSheets, cpp: fit.count,
+          liveFit: fit, parent, child: eff });
         // `board` and `parent` ride along so the per-member leftover arm can
         // measure each member's offcut on the very sheet its own fit was struck
         // on, without re-selecting a board it would then have to keep in step.
@@ -1728,7 +1739,9 @@ r.post('/gang-runs/:id/plan', canPlan, async (req, res, next) => {
         const board = await oc('SELECT * FROM materials WHERE id=$1', [plan[0].eff.board_material_id]);
         // Per-member cut for a candidate board. Mirrors the /plan maths above
         // and gangMixContext's, off the same effective product.
-        const upsFor = (idx, mat) => childFit(mat, plan[idx].eff).count;
+        // Sized or refused: an unsized candidate board must not price 1:1.
+        const upsFor = (idx, mat) => sizedFit(mat, plan[idx].eff,
+          `${gang.gang_number} · ${mat.name || `board ${mat.id}`}`, 'mix this board').count;
         // ── MERGE runs only: chosen cuts ────────────────────────────────
         // A combined run is ONE product, so it has one child, one planned
         // fit, one plannedUps — which is what lets the planner CHOOSE a
@@ -2361,7 +2374,10 @@ export async function reDeriveMemberSheets(lineId, qc, oc, user, why, { live = f
     const board = await oc('SELECT * FROM materials WHERE id=$1', [effs[0].board_material_id]);
     // Shared board's own sheet, not the lead's solo parent trim — the same
     // geometry rule as the plan lock (see its comment).
-    const fit = childFit(board, { child_l: layout.child.l, child_w: layout.child.w });
+    // A re-derive writes parent figures too, so it is sized or refused — an
+    // edit that would leave the run priced 1:1 stops here instead.
+    const fit = sizedFit(board, { child_l: layout.child.l, child_w: layout.child.w },
+      gang.gang_number, 're-work the board for this run');
     const runParent = parentSheetsRequired(run.run_child, fit.count);
     const childShares = splitProportional(run.run_child, lines.map((l2, i) => ({ id: l2.id, ups: effs[i].ups })));
     const parentShares = splitProportional(runParent, lines.map((l2, i) => ({ id: l2.id, ups: effs[i].ups })));
@@ -2382,7 +2398,11 @@ export async function reDeriveMemberSheets(lineId, qc, oc, user, why, { live = f
   // but the parent figure it WRITES has to be measured on the same sheet as
   // readiness()'s children_per_parent. Those two disagreeing IS CI-JC-0335.
   const parent = cuttingParent(eff, board);
-  const fit = childFit(parent, eff);
+  // Never throws on GEOMETRY (cuttingParent), but it does refuse a MISSING
+  // size: writing a 1:1 parent figure is the CI-JC-0991 defect, and writing
+  // NULL instead would fall back to the child count in every
+  // COALESCE(parent_sheets_required, sheets_required) reader — the same bug.
+  const fit = sizedFit(parent, eff, `line ${line.id} (${eff.code || eff.name})`, 're-work the board for this job');
   // Gang wastage is a single allowance booked to the lead member; a non-lead
   // member never re-adds wastage of its own (keeps it counted once on edits).
   let w = line.wastage_sheets;
@@ -2981,6 +3001,10 @@ export async function lockSharedSheet({ gangId, patch: sent, updateMaster = fals
     }
     await qc('UPDATE job_cards SET sheets_issued=$1, children_per_parent=$2 WHERE id=$3',
       [totalParent, Math.max(1, perParent || 1), card.id]);
+    // The restamped card, re-measured like a freshly minted one (CI-JC-0991):
+    // a sheet change that leaves its cut and its parents disagreeing stops here.
+    await assertCardSheetUnits(card.id, qc, oc,
+      'Re-lock the run in Planning before this sheet change reaches the floor.');
     await audit('job_card', card.id, 'sheet_relocked',
       `${card.jc_number} follows ${gang.gang_number}'s new sheet (${Object.keys(patch).join(', ')}) — issue ${totalParent} parent sheets`,
       qc, user);

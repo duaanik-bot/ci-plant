@@ -30,7 +30,8 @@ const planRoute = slice(gangs, "r.post('/gang-runs/:id/plan'", 60000);
 test('the basis is captured by the branch that computed the run’s fit', () => {
   // Co-printed: the SAME (board, child) childFit was struck on, one line apart.
   assert.match(planRoute,
-    /const fit = childFit\(board, \{ child_l: child\.l, child_w: child\.w \}\);[\s\S]{0,300}?loBasis = runLeftoverBasis\(gang, board, \{ sharedChild: child \}\)/,
+    // sizedFit since CI-JC-0991 — the same (board, child) fit, refused when unsized.
+    /const fit = sizedFit\(board, \{ child_l: child\.l, child_w: child\.w \}[^;]*;[\s\S]{0,300}?loBasis = runLeftoverBasis\(gang, board, \{ sharedChild: child \}\)/,
     'a shared gang measures on the board it actually buys');
   // Combined: the lead member's own board + effective product.
   assert.match(planRoute,
@@ -99,7 +100,8 @@ test('re-deriving a member takes the run’s bank back', () => {
   // (unbankRunLeftover) now sits at measured offset 7459 — past even round
   // 3's window. Re-measured and widened 19 Sep 2026; the assertions below are
   // untouched.
-  const fn = slice(gangs, 'async function reDeriveMemberSheets', 7650);
+  // 8400 since CI-JC-0991's sizedFit note (+~700 chars ahead of the target).
+  const fn = slice(gangs, 'async function reDeriveMemberSheets', 8400);
   assert.match(fn, /SELECT kind, layout_mode FROM gang_runs/,
     'the layout is read, not just the kind');
   assert.match(fn, /if \(runBanksLeftover\(run\)\) \{[\s\S]{0,200}?unbankRunLeftover/);
@@ -271,7 +273,8 @@ test('re-deriving a member of a separate gang sweeps its own line bank', () => {
   // (leftover_plan=NULL) now sits at measured offset 8123 — past even round
   // 3's window. Re-measured and widened 19 Sep 2026; the assertion below is
   // untouched.
-  const fn = slice(gangs, 'async function reDeriveMemberSheets', 8300);
+  // 9050 since CI-JC-0991's sizedFit note (+~700 chars ahead of the target).
+  const fn = slice(gangs, 'async function reDeriveMemberSheets', 9050);
   assert.match(fn, /\} else \{[\s\S]{0,600}?unbankPlanningLeftover\(line\.id[\s\S]{0,300}?leftover_plan=NULL/,
     'the run-level branch has an else for the member-level bank');
 });

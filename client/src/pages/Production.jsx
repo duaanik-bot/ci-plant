@@ -4,6 +4,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, auth, fmt } from '../api.js';
+import { cardUnitMismatch } from '../lib/sheetUnits.js';
+import UnitMismatchBanner from '../components/UnitMismatchBanner.jsx';
 import useRealtimeRefresh from '../lib/useRealtimeRefresh.js';
 import { OPERATIONS_REALTIME_TABLES } from '../lib/realtimeTables.js';
 import { Button, ExportMenu, Field, Input, Modal, odDays, odExport, OutputChip, OverdueDays, PageHeader, PressButton, ResetFilters, rowMatches, SearchInput, searchText, Select, ShadeAge, StatusBadge, Tabs, useFilterReset, useToast, WipChip } from '../components/ui.jsx';
@@ -1166,11 +1168,15 @@ export default function Production() {
           // A mixed job's yield is per board — the BoardBand above names each
           // pile's own cuts, so the single line defers to it rather than
           // printing the legacy column's one figure. Same rule as the traveler.
+          // Same banner as the printed card (lib/sheetUnits.js): figures that
+          // do not add up are withheld, not shown beside a warning.
+          const unitMismatch = editing.is_assembly ? null : cardUnitMismatch(editing);
           const yieldTxt = editing.mix_cuts?.length > 1
             ? `per board — ${editing.mix_cuts.length} boards, see Board in use`
             : editing.children_per_parent > 1 ? `${editing.children_per_parent} print / parent` : '1:1';
           return (
           <div className="space-y-4">
+            <UnitMismatchBanner mismatch={unitMismatch} />
             <FluenceButton productIds={jobCardProductIds(editing)} context="job_card" label="Fluence prescription & kit" bar />
             <div className="ci-summary-panel text-xs">
               {editing.gang_parent && editing.gang_members?.length ? (
@@ -1280,8 +1286,8 @@ export default function Production() {
                   <Spec label="Cartons to Paste">{fmt.num(editing.qty_planned)}</Spec>
                 ) : (<>
                   <Spec label="Sheets Required">{editing.sheets_required != null ? fmt.num(editing.sheets_required) : '—'}</Spec>
-                  <Spec label="Parent Sheets Issued">{fmt.num(editing.sheets_issued)}</Spec>
-                  <Spec label="Print Sheets / Parent">{yieldTxt}</Spec>
+                  <Spec label="Parent Sheets Issued">{unitMismatch ? 'DO NOT CUT — see banner' : fmt.num(editing.sheets_issued)}</Spec>
+                  <Spec label="Print Sheets / Parent">{unitMismatch ? 'DO NOT CUT — see banner' : yieldTxt}</Spec>
                   <Spec label="Press">{editing.machine_name || '—'}</Spec>
                 </>)}
                 <Spec label="Delivery">{fmt.date(editing.delivery_date)}</Spec>

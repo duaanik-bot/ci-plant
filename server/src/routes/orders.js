@@ -7,8 +7,9 @@ import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 import { q, one, tx } from '../db.js';
-import { audit, removedLineDetail, outputNumberSql, setLineStatus, sheetsRequired, netProduceQty, readiness, readinessBatch, fgAvailableFromCtx, nextNumber, childFit, parentSheetsRequired, leftoverStrips, chosenStrips, chosenCutsValid, effectiveParent, planLockParent, pinParentOnMasterClear, fgAvailableForLine, fgMatchPredicate, fgMatchedBy, orderTransitionError, qtyBelowDispatchedWarning, rollbackLine, lockGangsFirst, shadeCardsFor, bankPlanningLeftover, unbankPlanningLeftover, unbankRunLeftover, EFF_BOARD_ID, boardClaimLines, mixFor, replaceMixPlan, clearMixPlan, releasePlanLockHolds, stampBoardState, stampPlateState, boardDrawnLineIds, boardHoldCaps, DEFAULT_WASTAGE_SHEETS, partLinesOf, hasPartLines } from '../helpers.js';
+import { audit, removedLineDetail, outputNumberSql, setLineStatus, sheetsRequired, netProduceQty, readiness, readinessBatch, fgAvailableFromCtx, nextNumber, childFit, parentSheetsRequired, leftoverStrips, chosenStrips, chosenCutsValid, effectiveParent, planLockParent, sizedFit, pinParentOnMasterClear, fgAvailableForLine, fgMatchPredicate, fgMatchedBy, orderTransitionError, qtyBelowDispatchedWarning, rollbackLine, lockGangsFirst, shadeCardsFor, bankPlanningLeftover, unbankPlanningLeftover, unbankRunLeftover, EFF_BOARD_ID, boardClaimLines, mixFor, replaceMixPlan, clearMixPlan, releasePlanLockHolds, stampBoardState, stampPlateState, boardDrawnLineIds, boardHoldCaps, DEFAULT_WASTAGE_SHEETS, partLinesOf, hasPartLines } from '../helpers.js';
 import { syncPartLines } from '../carton-parts-db.js';
+import { assertSheetUnits } from '../sheet-units.js';
 import { CARTON_STATUS_SQL } from '../carton-status.js';
 import { partsChangeBlock, cartonLineBlock, cartonPrintState } from '../carton-parts.js';
 import { setTypeError } from '../set-type.js';
@@ -2253,8 +2254,19 @@ r.post('/order-lines/:id/plan', canPlanWork, async (req, res, next) => {
       // asks the identical question; this line is unchanged in behaviour and
       // in wording. See plan-lock-parent.test.js.
       const parent = planLockParent(eff, board);
-      const fit = childFit(parent, eff);
+      // sizedFit, never bare childFit: an unsized pair answers "1 cut" and that
+      // guess is what CI-JC-0991 locked (2,725 child → 2,725 parent, 25 Nov).
+      // A plan is refused until both sizes are on file — draft or lock, since
+      // a saved draft's parent figure already prices PRs and freezes.
+      const planRef = product.code || eff.name || product.name;
+      const fit = sizedFit(parent, eff, planRef, draft ? 'save this plan' : 'lock this plan');
       const parentSheets = parentSheetsRequired(sheets, fit.count);
+      // The unit invariant, on the figures about to be written. Trivially true
+      // on a fresh sized fit — it is here so a future edit to the arithmetic
+      // above cannot write parent sheets that do not match the cuts, and so the
+      // area cross-check (independent of childFit) gets its say.
+      assertSheetUnits({ ref: planRef, childSheets: sheets, parentSheets, cpp: fit.count,
+        liveFit: fit, parent, child: eff });
       // Leftover decision — validated against the effective board's real
       // strips so a stale client can't book nonsense. Rules:
       //   leftover sent        → store it (push:false stores NULL)
@@ -2401,7 +2413,9 @@ r.post('/order-lines/:id/plan', canPlanWork, async (req, res, next) => {
           // inert today and no real substitution is wrongly refused. Should a
           // genuine trim ever be entered, this errs toward calling the candidate
           // 'heavy' and refusing the save — the safe direction.
-          const ups = childFit(mat, eff).count;
+          // Sized or refused, like the planned row: an unsized substitute
+          // would quietly count 1 cut and price its pile 1:1 (CI-JC-0991).
+          const ups = sizedFit(mat, eff, `${planRef} · ${mat.name}`, 'mix this board').count;
           const flags = substitutionFlags({
             plannedBoard: { id: eff.board_material_id, name: board?.name },
             candidateBoard: mat, plannedUps, candidateUps: ups });

@@ -834,7 +834,8 @@ test('both print pages are fed by GET /job-cards/:id, the route that attaches ca
     assert.match(s, /<JobCardSheet jc=\{jc\} \/>/, page);
   }
   const detail = routeOf(src('./routes/production.js'), "r.get('/job-cards/:id',");
-  assert.match(detail, /await attachCartonParts\(jc\);\s*\n\s*res\.json\(jc\);/);
+  // The card's sheet-unit verdict (CI-JC-0991) rides along after the parts.
+  assert.match(detail, /await attachCartonParts\(jc\);\s*\n(?:\s*\/\/.*\n)*\s*jc\.sheet_units = await cardSheetUnits\(jc\.id, q, one\);\s*\n\s*res\.json\(jc\);/);
 });
 
 // ── Task 13a: the final review's server fixes ───────────────────────────────
@@ -892,7 +893,8 @@ test('13b C: a pasting card prints no board and its cartons to paste; a part car
   // card's cartons to paste are its planned sets, in place of parent sheets.
   assert.match(sheet, /\['Ordered Qty', `\$\{fmt\.num\(jc\.line_qty\)\} \$\{qtyUnit\}`\],/);
   assert.match(sheet, /\['Qty Produced', jc\.qty_produced \? `\$\{fmt\.num\(jc\.qty_produced\)\} \$\{qtyUnit\}` : '—'\],/);
-  assert.match(sheet, /pasting \? \['Cartons to Paste', fmt\.num\(jc\.qty_planned\)\] : \['Parent Sheets Issued', fmt\.num\(jc\.sheets_issued\)\],/);
+  // A card whose sheet units do not add up masks the figure (CI-JC-0991).
+  assert.match(sheet, /pasting \? \['Cartons to Paste', fmt\.num\(jc\.qty_planned\)\] : \['Parent Sheets Issued', unitMismatch \? MASKED : fmt\.num\(jc\.sheets_issued\)\],/);
   assert.equal((sheet.match(/'Parent Sheets Issued'/g) || []).length, 1);
   assert.doesNotMatch(sheet, /\} cartons`/, 'no quantity is labelled cartons regardless of the card');
 });
@@ -1119,7 +1121,7 @@ test('15 B: the pasting card\'s editor names no board, issues no sheets and take
   assert.match(page, /const saved = await overIssue\.guard\(ack => api\.put\(`\/job-cards\/\$\{editing\.id\}`,\s*\n\s*ack \? \{ \.\.\.jobForm, ack_over_issue: ack \} : jobForm\)\);/);
   // 4. Planning Engine: ordered, cartons to paste, delivery — the four sheet
   //    and press rows stay on every other card, between the same two.
-  assert.match(page, /: `\$\{fmt\.num\(editing\.line_qty\)\} cartons`\}<\/Spec>\s*\n\s*\{editing\.is_assembly \? \(\s*\n\s*<Spec label="Cartons to Paste">\{fmt\.num\(editing\.qty_planned\)\}<\/Spec>\s*\n\s*\) : \(<>\s*\n\s*<Spec label="Sheets Required">\{editing\.sheets_required != null \? fmt\.num\(editing\.sheets_required\) : '—'\}<\/Spec>\s*\n\s*<Spec label="Parent Sheets Issued">\{fmt\.num\(editing\.sheets_issued\)\}<\/Spec>\s*\n\s*<Spec label="Print Sheets \/ Parent">\{yieldTxt\}<\/Spec>\s*\n\s*<Spec label="Press">\{editing\.machine_name \|\| '—'\}<\/Spec>\s*\n\s*<\/>\)\}\s*\n\s*<Spec label="Delivery">\{fmt\.date\(editing\.delivery_date\)\}<\/Spec>\s*\n\s*<\/div>/);
+  assert.match(page, /: `\$\{fmt\.num\(editing\.line_qty\)\} cartons`\}<\/Spec>\s*\n\s*\{editing\.is_assembly \? \(\s*\n\s*<Spec label="Cartons to Paste">\{fmt\.num\(editing\.qty_planned\)\}<\/Spec>\s*\n\s*\) : \(<>\s*\n\s*<Spec label="Sheets Required">\{editing\.sheets_required != null \? fmt\.num\(editing\.sheets_required\) : '—'\}<\/Spec>\s*\n\s*<Spec label="Parent Sheets Issued">\{unitMismatch \? 'DO NOT CUT — see banner' : fmt\.num\(editing\.sheets_issued\)\}<\/Spec>\s*\n\s*<Spec label="Print Sheets \/ Parent">\{unitMismatch \? 'DO NOT CUT — see banner' : yieldTxt\}<\/Spec>\s*\n\s*<Spec label="Press">\{editing\.machine_name \|\| '—'\}<\/Spec>\s*\n\s*<\/>\)\}\s*\n\s*<Spec label="Delivery">\{fmt\.date\(editing\.delivery_date\)\}<\/Spec>\s*\n\s*<\/div>/);
   // 5. No Printing Specifications panel: nothing is printed on this card.
   assert.match(page, /\{!editing\.gang_parent && !editing\.is_assembly && \(\s*\n\s*<section className="ci-form-panel">\s*\n\s*<div className="ci-form-panel-title">\s*\n\s*<span>Printing Specifications<\/span>/);
   assert.equal(page.split('<span>Printing Specifications</span>').length - 1, 1, 'one panel, behind that gate');
