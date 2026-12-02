@@ -26,7 +26,18 @@ import { q as dq, one as done } from './db.js';
 import { childFit, cuttingParent, effectiveProduct, cardSheetUnits } from './helpers.js';
 import { missingSizes } from './sheet-units.js';
 
-export async function scanSheetUnits({ qc = dq, oc = done, cardsOnlyBeforeCutting = false } = {}) {
+export async function scanSheetUnits({ qc = dq, oc: rawOc = done, cardsOnlyBeforeCutting = false } = {}) {
+  // Products and boards are read once for the whole scan, not once per row:
+  // the Planning alarm runs this inside the live function on ONE pooled
+  // connection, so hundreds of single-row lookups would hold it for seconds.
+  const products = new Map((await qc('SELECT * FROM products')).map(r => [r.id, r]));
+  const materials = new Map((await qc('SELECT * FROM materials')).map(r => [r.id, r]));
+  const oc = (sql, p = []) => {
+    const s = sql.replace(/\s+/g, ' ').trim();
+    if (s === 'SELECT * FROM products WHERE id=$1') return Promise.resolve(products.get(+p[0]) ?? null);
+    if (s === 'SELECT * FROM materials WHERE id=$1') return Promise.resolve(materials.get(+p[0]) ?? null);
+    return rawOc(sql, p);
+  };
   const lineRows = await qc(`
     SELECT ol.*, p.code AS product_code, p.name AS product_name, o.po_number,
            (SELECT jc.jc_number FROM job_cards jc WHERE jc.order_line_id = ol.id
