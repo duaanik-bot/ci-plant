@@ -1432,6 +1432,17 @@ export default function Planning() {
     };
   }, [planLine, boardSel, form.ups, form.wastage_sheets, form.child_l, form.child_w, form.parent_l, form.parent_w, form.qty]);
 
+  // CI-JC-0991: SW-066 was locked on 25 Nov with no child size on file. The
+  // screen worked the cut out as 1 and said "2,725 child → 2,725 parent", the
+  // Lock button stood live, and the job went to the floor at double the board.
+  // The server now refuses an unsized plan (helpers.js sizedFit); this says so
+  // BEFORE the planner presses anything: the footer names the missing size in
+  // red and Lock / Save stay off until it is entered in the Cut Plan.
+  const sizeMissing = calc && !calc.sized
+    ? [!(+calc.childL > 0 && +calc.childW > 0) && 'print (child) sheet size',
+       !(+calc.parentL > 0 && +calc.parentW > 0) && 'parent sheet size'].filter(Boolean).join(' and ') || 'a sheet size'
+    : null;
+
   // The offcut of the cut plan ON SCREEN, not the one the dialog opened on.
   // Child and Parent L/W are all editable here and every one of them moves the
   // strip, so a card fed from the server snapshot goes stale the moment the
@@ -1536,7 +1547,10 @@ export default function Planning() {
   }, [gangView, gangWastage]);
 
   const position = useMemo(() => {
-    if (!ctx || !calc) return null;
+    // No board position on a guessed cut: with a size missing calc.parent is a
+    // 1:1 guess, and "This plan 2,725 · Raise PR for 2,725" off it would buy
+    // the CI-JC-0991 double (the CI-PR-0006 shape) before any lock is tried.
+    if (!ctx || !calc || !calc.sized) return null;
     const available = +ctx.stock.available;
     const committed = +ctx.stock.committed_other;
     // What this job still needs FROM THIS BOARD.
@@ -4252,7 +4266,12 @@ export default function Planning() {
               <Undo2 size={14} /> Reverse Plan
             </Button>
           )}
-          {calc && (
+          {calc && sizeMissing && planEditable && (
+            <span data-size-missing className={`self-center text-xs font-bold text-red-600 ${engineFromGang || (canPlanRole && ['planned', 'ready'].includes(planLine?.status)) ? '' : 'mr-auto'}`}>
+              {`No ${sizeMissing} — enter it in the Cut Plan. Cuts per parent cannot be worked out, so this plan cannot be saved or locked.`}
+            </span>
+          )}
+          {calc && !(sizeMissing && planEditable) && (
             <span className={`self-center text-xs text-slate-500 ${engineFromGang || (canPlanRole && ['planned', 'ready'].includes(planLine?.status)) ? '' : 'mr-auto'}`}>
               {fmt.num(calc.total)} child sheets → <b className="text-slate-800">{fmt.num(calc.parent)} parent</b>
               {position ? position.fresh
@@ -4293,8 +4312,8 @@ export default function Planning() {
               come back to, and savePlan leaves the stored one alone rather
               than sending a half-built one the server would refuse. */}
           {planEditable && planLine?.status === 'pending' && (
-            <Button variant="secondary" onClick={onSave} disabled={!calc}
-              title="Save this work and leave the job in To Plan">
+            <Button variant="secondary" onClick={onSave} disabled={!calc || !!sizeMissing}
+              title={sizeMissing ? `No ${sizeMissing} — enter it in the Cut Plan first` : 'Save this work and leave the job in To Plan'}>
               Save
             </Button>
           )}
@@ -4305,12 +4324,12 @@ export default function Planning() {
             // variant="solid": .btn-brand paints over bg-* utilities.
             position && !position.fresh && !position.drawn && position.short > 0 ? (
               <Button variant="solid" className="!bg-amber-500 !text-white hover:!bg-amber-600"
-                onClick={onLock} disabled={!calc || !mixOk}>
+                onClick={onLock} disabled={!calc || !mixOk || !!sizeMissing}>
                 Lock Plan{calc ? ` — ${fmt.num(calc.parent)} parent` : ''} · {fmt.num(position.short)} short
               </Button>
             ) : (
-              <Button onClick={onLock} disabled={!calc || !mixOk}>
-                Lock Plan{calc ? ` — ${fmt.num(calc.parent)} parent sheets` : ''}
+              <Button onClick={onLock} disabled={!calc || !mixOk || !!sizeMissing}>
+                Lock Plan{calc && !sizeMissing ? ` — ${fmt.num(calc.parent)} parent sheets` : ''}
               </Button>
             )
           ) : (
@@ -4806,7 +4825,13 @@ export default function Planning() {
                         ? <span className="shrink-0 rounded-full bg-violet-50 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-violet-600">job board</span>
                         : <span className="shrink-0 rounded-full bg-slate-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wide text-slate-500">master</span>}
                   </div>
-                  {!ctx ? <p className="py-4 text-center text-xs text-slate-400">Loading warehouse…</p> : (
+                  {!ctx ? <p className="py-4 text-center text-xs text-slate-400">Loading warehouse…</p> : !position ? (
+                    // calc is unsized (see `position`): no need, no shortage and
+                    // no PR are worked out on a guessed cut.
+                    <p data-position-waits className="py-4 text-center text-xs font-semibold text-red-600">
+                      {sizeMissing ? `No ${sizeMissing} — board need, stock and PR wait until it is entered in the Cut Plan.` : 'Working out the board position…'}
+                    </p>
+                  ) : (
                     <>
                       {/* Three columns, deliberately: row one is the warehouse
                           (what exists, what is spoken for, what is left), row two

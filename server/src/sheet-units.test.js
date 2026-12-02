@@ -130,3 +130,17 @@ test('the server verdict wins when present, and a clean card stays clean', () =>
   assert.equal(cardUnitMismatch(card({ children_per_parent: 2, sheets_issued: 1000, sheet_units: { ok: true } })).source, 'card',
     'too few parents to make the print sheets is caught off the paper alone');
 });
+
+// ── The Planning screen stops it before the server has to ─────────────────
+// On 25 Nov the engine showed "2,725 child → 2,725 parent" with a live Lock
+// button. The screen now names the missing size and keeps Lock / Save off.
+test('the Planning engine disables Lock and Save while a sheet size is missing', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../../client/src/pages/Planning.jsx', import.meta.url), 'utf8');
+  assert.match(src, /const sizeMissing = calc && !calc\.sized/);
+  assert.match(src, /onClick=\{onSave\} disabled=\{!calc \|\| !!sizeMissing\}/);
+  assert.equal((src.match(/onClick=\{onLock\} disabled=\{!calc \|\| !mixOk \|\| !!sizeMissing\}/g) || []).length, 2,
+    'both Lock buttons — covered and short');
+  assert.match(src, /No \$\{sizeMissing\} — enter it in the Cut Plan/);
+  assert.match(src, /if \(!ctx \|\| !calc \|\| !calc\.sized\) return null;/, 'no board position / PR off a guessed cut');
+});
