@@ -2,8 +2,9 @@ name: CI
 
 # Vercel auto-deploys `main` to motionci.in, which is the live plant ERP. This
 # workflow is the gate in front of that: if it fails, the commit should not be
-# promoted. Nothing here needs database access — the server tests are pure unit
-# tests and the baseline check only reads files.
+# promoted. The verify job needs no database access — the server tests are pure
+# unit tests and the baseline check only reads files; the sheet-units job boots
+# its own throwaway Postgres.
 
 on:
   push:
@@ -27,6 +28,30 @@ jobs:
 
       - name: Verify (baseline freshness + server tests + client build)
         run: npm run verify
+
+  # The sheet-unit gates and the daily self-check (CI-JC-0991), through the
+  # real app against a throwaway Postgres: plan lock, job-card mint, finalise
+  # and the cutting-start store issue each refuse a parent-sheet figure that
+  # does not match the cuts, and `npm run check:units` (sheet-units-scan.js)
+  # finds a seeded bad plan and card in the fixture. Its own job because it
+  # boots a database; the verify job above stays database-free.
+  sheet-units:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Sheet-unit gates + self-check on a fixture database
+        env:
+          SHEET_UNITS_PG: '1'
+        run: node --test server/src/sheet-units-pg.test.js
 
   # Vercel deploys `main` on its own, in parallel with this workflow — nothing
   # here can gate that. What this CAN do is tell us within minutes that what

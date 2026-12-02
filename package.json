@@ -19,6 +19,7 @@
     "check:holds": "node scripts/check-board-holds.mjs",
     "check:parent": "node scripts/check-parent-fit.mjs",
     "check:stock": "node scripts/check-stock.mjs",
+    "check:units": "node scripts/check-sheet-units.mjs",
     "db:backup": "node scripts/backup-prod.mjs",
     "coa:sync": "node scripts/coa-register-sync.mjs",
     "coa:auto-sync:install": "scripts/coa-sync/install.sh",

@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, auth, fmt } from '../api.js';
+import SheetUnitAlarm from '../components/SheetUnitAlarm.jsx';
 import useRealtimeRefresh from '../lib/useRealtimeRefresh.js';
 import { OPERATIONS_REALTIME_TABLES } from '../lib/realtimeTables.js';
 import { ActionMenu, Button, Checkbox, ConfirmDialog, DataTable, Field, Input, KpiCard, KpiFilterNotice, KpiRow, Modal, odDays, odExport, OutputChip, OverdueDays, PageHeader, PlanSavedBadge, PressButton, SearchableSelect, searchText, Select, ShadeAge, StatusBadge, ResetFilters, Tabs, Textarea, useFilterReset, useKpiFilter, useToast, WipChip } from '../components/ui.jsx';
@@ -3291,6 +3292,7 @@ export default function Planning() {
   return (
     <div>
       <PageHeader title="Planning" subtitle="Requirement → cut plan → board position → machine & date → lock" />
+      <SheetUnitAlarm />
 
       {/* ── The request a notification sent the reader here to decide ────────
           Pinned above the queue, not buried in it: the whole complaint about

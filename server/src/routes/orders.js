@@ -10,6 +10,7 @@ import { q, one, tx } from '../db.js';
 import { audit, removedLineDetail, outputNumberSql, setLineStatus, sheetsRequired, netProduceQty, readiness, readinessBatch, fgAvailableFromCtx, nextNumber, childFit, parentSheetsRequired, leftoverStrips, chosenStrips, chosenCutsValid, effectiveParent, planLockParent, sizedFit, pinParentOnMasterClear, fgAvailableForLine, fgMatchPredicate, fgMatchedBy, orderTransitionError, qtyBelowDispatchedWarning, rollbackLine, lockGangsFirst, shadeCardsFor, bankPlanningLeftover, unbankPlanningLeftover, unbankRunLeftover, EFF_BOARD_ID, boardClaimLines, mixFor, replaceMixPlan, clearMixPlan, releasePlanLockHolds, stampBoardState, stampPlateState, boardDrawnLineIds, boardHoldCaps, DEFAULT_WASTAGE_SHEETS, partLinesOf, hasPartLines } from '../helpers.js';
 import { syncPartLines } from '../carton-parts-db.js';
 import { assertSheetUnits } from '../sheet-units.js';
+import { scanSheetUnits } from '../sheet-units-scan.js';
 import { CARTON_STATUS_SQL } from '../carton-status.js';
 import { partsChangeBlock, cartonLineBlock, cartonPrintState } from '../carton-parts.js';
 import { setTypeError } from '../set-type.js';
@@ -1817,6 +1818,27 @@ export const leanReadiness = gates => {
   for (const k of PLANNING_READINESS_FIELDS) if (k in gates) out[k] = gates[k];
   return out;
 };
+
+// The daily self-check, live on the Planning page: every plan and job card
+// still to be CUT whose parent sheets do not add up against today's masters
+// (sheet-units-scan.js — the same scan as npm run check:units). Cut cards are
+// history and stay out of the alarm. Cached briefly per instance: the scan
+// re-measures every open plan and card, and the page polls.
+let unitAlarmCache = null;
+r.get('/sheet-unit-alarms', async (req, res, next) => {
+  try {
+    const fresh = req.query.fresh === '1';
+    if (!fresh && unitAlarmCache && Date.now() - unitAlarmCache.at < 5 * 60 * 1000) return res.json(unitAlarmCache.body);
+    const out = await scanSheetUnits({ cardsOnlyBeforeCutting: true });
+    const body = {
+      at: new Date().toISOString(),
+      lines: out.lines.filter(l => !l.cutting_done),
+      cards: out.cards.filter(c => !c.cutting_done),
+    };
+    unitAlarmCache = { at: Date.now(), body };
+    res.json(body);
+  } catch (e) { next(e); }
+});
 
 r.get('/planning', async (req, res, next) => {
   try {
