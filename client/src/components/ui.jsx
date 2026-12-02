@@ -2317,15 +2317,39 @@ export function ToastProvider({ children }) {
 // Extracted from BulkWorkflowControls (Planning) when the Plates PR module
 // needed the same dock. Two hand-rolled copies of this measurement is how one
 // of them silently goes back to a constant.
+//
+// THE ROOM GOES ON WHATEVER SCROLLS. On the iPhone Duo the page never scrolls:
+// html, body and #root are held at the screen's height with overflow hidden,
+// and the app column (.ci-app-scroller) scrolls instead (index.css). Padding
+// the body there did not add room at the end — under border-box it SHRANK
+// #root by the dock's height, #root clipped the column, and the dock (inside
+// the column) was cut off with it: tick a row and the screen's lower third went
+// blank, Send quotation and every other action with it. So the room goes on
+// the nearest ancestor that actually scrolls, and on the body only when none
+// does — every other device pads the body exactly as before.
+export function dockTailTarget(el) {
+  for (let n = el?.parentElement; n && n !== document.body; n = n.parentElement) {
+    const y = getComputedStyle(n).overflowY;
+    if (y === 'auto' || y === 'scroll') return n;
+  }
+  return document.body;
+}
+
 export function useDockTailRoom(active) {
   const ref = useRef(null);
   useEffect(() => {
     if (!active) return undefined;
     const el = ref.current;
     if (!el) return undefined;
+    // Re-found on each measure: the Duo mark (html.ci-duo) flips on rotation,
+    // and with it which element scrolls.
+    let target = null;
     const apply = () => {
+      const next = dockTailTarget(el);
+      if (target && target !== next) target.style.paddingBottom = '';
+      target = next;
       const gap = window.innerHeight - el.getBoundingClientRect().bottom;
-      document.body.style.paddingBottom = `${Math.ceil(el.offsetHeight + gap + 16)}px`;
+      target.style.paddingBottom = `${Math.ceil(el.offsetHeight + gap + 16)}px`;
     };
     apply();
     const ro = new ResizeObserver(apply);
@@ -2334,7 +2358,7 @@ export function useDockTailRoom(active) {
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', apply);
-      document.body.style.paddingBottom = '';
+      if (target) target.style.paddingBottom = '';
     };
   }, [active]);
   return ref;
