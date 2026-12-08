@@ -100,3 +100,19 @@ export function isIntraState(entity, customer) {
 }
 
 export { withFallback as __withFallback };
+
+// Which company a vendor PO is booked under (8 Dec 2026). Receiving, stock and
+// numbering stay Colour Impressions whatever is picked; only the PO paper is
+// issued as the chosen entity. Blank or the house entity stores NULL, so a
+// Colour Impressions PO prints from company_profile exactly as it always has.
+// Anything else must be an active billing entity — a typed or stale id is a
+// 400, never a PO quietly printed under the wrong name.
+export async function poBookedUnderId(raw, oc) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const id = Number(raw);
+  const bad = () => Object.assign(new Error('Pick the company the PO is booked under'), { status: 400 });
+  if (!Number.isInteger(id) || id <= 0) throw bad();
+  const entity = await oc('SELECT id, is_default, active FROM billing_entities WHERE id=$1', [id]);
+  if (!entity || !+entity.active) throw bad();
+  return +entity.is_default ? null : entity.id;
+}

@@ -68,11 +68,37 @@ function ClubBand({ label, note, items, chip, onPick }) {
 }
 
 // Auto-populated downstream from the requisition where possible, always editable.
-const PO_META = { vendor_notes: '', payment_terms: '', delivery_terms: '', reference: '' };
-const PoMetaFields = ({ value, onChange }) => (
+// billing_entity_id: the company the official PO is booked under. Blank = Colour
+// Impressions. Only the paper changes — receiving, stock and numbering stay CI.
+const PO_META = { vendor_notes: '', payment_terms: '', delivery_terms: '', reference: '', billing_entity_id: '' };
+let bookingEntities = null; // fetched once per page load; the list is two rows
+const PoMetaFields = ({ value, onChange, chooseCompany = false }) => {
+  const [entities, setEntities] = useState(bookingEntities || []);
+  useEffect(() => {
+    if (!chooseCompany || bookingEntities) return;
+    api.get('/billing_entities').then(rows => {
+      bookingEntities = (rows || []).filter(e => +e.active !== 0 && !+e.is_default);
+      setEntities(bookingEntities);
+    }).catch(() => {});
+  }, [chooseCompany]);
+  return (
   <section className="ci-form-panel">
     <div className="ci-form-panel-title"><span>Terms &amp; vendor notes</span><span>printed on the PO</span></div>
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      {chooseCompany && <>
+        <Field label="Book PO under" hint="Company on the PO letterhead, Bill To and GSTIN. Receiving stays Colour Impressions. Fixed once the PO is created.">
+          {/* A plain dropdown on purpose: two fixed choices, Colour Impressions
+              pre-selected. The app's searchable Select reads '' as "nothing
+              picked" (grey placeholder, a clear ×) and floats its list in a
+              portal that drifts inside a scrolling modal. */}
+          <select value={value.billing_entity_id || ''} onChange={e => onChange({ billing_entity_id: e.target.value })}
+            className="h-10 w-full cursor-pointer rounded-xl border border-[#1D1D1F]/[0.10] bg-white/75 px-3 text-sm font-medium text-[#1D1D1F] outline-none focus:border-[#0A84FF]/50 focus:ring-2 focus:ring-[#0A84FF]/20">
+            <option value="">Colour Impressions</option>
+            {entities.map(e => <option key={e.id} value={String(e.id)}>{e.name}</option>)}
+          </select>
+        </Field>
+        <div className="hidden sm:block" />
+      </>}
       <Field label="Payment Terms"><Input value={value.payment_terms || ''} placeholder="e.g. 30 days from invoice"
         onChange={e => onChange({ payment_terms: e.target.value })} /></Field>
       <Field label="Delivery Terms"><Input value={value.delivery_terms || ''} placeholder="e.g. FOR Patiala, transporter's risk"
@@ -83,7 +109,8 @@ const PoMetaFields = ({ value, onChange }) => (
         onChange={e => onChange({ vendor_notes: e.target.value })} /></Field>
     </div>
   </section>
-);
+  );
+};
 
 // One fact on the opened receipt. Dash rather than blank for anything the
 // receipt never carried — an empty cell reads as "not loaded", a dash as
@@ -552,6 +579,7 @@ export default function Procurement() {
       tax_kind: bulkPo.tax_kind, freight: bulkPo.freight || undefined, round_off: bulkPo.round_off || undefined,
       vendor_notes: bulkPo.vendor_notes || undefined, payment_terms: bulkPo.payment_terms || undefined,
       delivery_terms: bulkPo.delivery_terms || undefined, reference: bulkPo.reference || undefined,
+        billing_entity_id: bulkPo.billing_entity_id || undefined,
     });
     toast.success(`${po.po_number} created from ${selectedIds.length} requisition${selectedIds.length > 1 ? 's' : ''}`);
     setBulkPo(null); setSelectedIds([]); load(); setTab('pos');
@@ -594,6 +622,7 @@ export default function Procurement() {
         tax_kind: directPo.tax_kind, freight: directPo.freight || 0, round_off: directPo.round_off === '' ? undefined : directPo.round_off,
         vendor_notes: directPo.vendor_notes || undefined, payment_terms: directPo.payment_terms || undefined,
         delivery_terms: directPo.delivery_terms || undefined, reference: directPo.reference || undefined,
+        billing_entity_id: directPo.billing_entity_id || undefined,
       });
       toast.success(`${po.po_number} created`); setDirectPo(null); load(); setTab('pos');
     } catch (e) { toast.error(e.message || 'Could not create PO'); }
@@ -1507,6 +1536,7 @@ export default function Procurement() {
                   <Link to={`/procurement/po/${po.id}`} className="text-sm font-extrabold text-brand-600 hover:underline">{po.po_number}</Link>
                   <span className="ml-2 text-xs text-gray-500">{po.vendor_name}{po.pr_number ? ` · from ${po.pr_number}` : ''}</span>
                   {po.expected_date && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-500">expected {fmt.date(po.expected_date)}</span>}
+                  {po.booked_under_name && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700" title="The official PO is booked under this company">Booked under {po.booked_under_name}</span>}
                   {closedHere.length > 0 && (
                     <button type="button" onClick={() => focusClosed(po)}
                       title="Closed short — no more receipts asked for. Open them in Closed lines to read or reopen."
@@ -2205,6 +2235,7 @@ export default function Procurement() {
                 tax_kind: convertPr.tax_kind, freight: convertPr.freight || 0, round_off: convertPr.round_off === '' ? undefined : convertPr.round_off,
                 vendor_notes: convertPr.vendor_notes || undefined, payment_terms: convertPr.payment_terms || undefined,
                 delivery_terms: convertPr.delivery_terms || undefined, reference: convertPr.reference || undefined,
+        billing_entity_id: convertPr.billing_entity_id || undefined,
               });
               toast.success(`${po.po_number} created`); setConvertPr(null); load(); setTab('pos');
             } catch (e) { toast.error(e.message || 'Could not create PO'); }
@@ -2258,7 +2289,7 @@ export default function Procurement() {
           <PoTotalsPanel lines={convertPr.lines} materials={materials} taxKind={convertPr.tax_kind}
             freight={convertPr.freight} roundOff={convertPr.round_off}
             onFreight={v => setConvertPr({ ...convertPr, freight: v })} onRoundOff={v => setConvertPr({ ...convertPr, round_off: v })} />
-          <PoMetaFields value={convertPr} onChange={patch => setConvertPr(s => ({ ...s, ...patch }))} />
+          <PoMetaFields chooseCompany value={convertPr} onChange={patch => setConvertPr(s => ({ ...s, ...patch }))} />
         </div>}
       </Modal>
 
@@ -2323,7 +2354,7 @@ export default function Procurement() {
           <PoTotalsPanel lines={bulkPoLines()} materials={materials} taxKind={bulkPo.tax_kind}
             freight={bulkPo.freight} roundOff={bulkPo.round_off}
             onFreight={v => setBulkPo({ ...bulkPo, freight: v })} onRoundOff={v => setBulkPo({ ...bulkPo, round_off: v })} />
-          <PoMetaFields value={bulkPo} onChange={patch => setBulkPo(s => ({ ...s, ...patch }))} />
+          <PoMetaFields chooseCompany value={bulkPo} onChange={patch => setBulkPo(s => ({ ...s, ...patch }))} />
         </div>}
       </Modal>
 
@@ -2356,7 +2387,7 @@ export default function Procurement() {
           <PoTotalsPanel lines={directPo.lines} materials={materials} taxKind={directPo.tax_kind}
             freight={directPo.freight} roundOff={directPo.round_off}
             onFreight={v => setDirectPo({ ...directPo, freight: v })} onRoundOff={v => setDirectPo({ ...directPo, round_off: v })} />
-          <PoMetaFields value={directPo} onChange={patch => setDirectPo(s => ({ ...s, ...patch }))} />
+          <PoMetaFields chooseCompany value={directPo} onChange={patch => setDirectPo(s => ({ ...s, ...patch }))} />
         </div>}
       </Modal>
 

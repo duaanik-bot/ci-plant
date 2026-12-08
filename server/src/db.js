@@ -2920,6 +2920,9 @@ ALTER TABLE coas ADD COLUMN IF NOT EXISTS gsm INTEGER;
   await pool.query(migration('20261120100000_fluence_mail_notice.sql'));
   // The desk costs an enquiry by itself: opening, customer board rates, the auto-cost switch and its trail (20 Nov 2026).
   await pool.query(migration('20261120120000_enquiry_auto_cost.sql'));
+  // A vendor PO booked under Darbi Print Pack (8 Dec 2026): purchase_orders.billing_entity_id, NULL = Colour
+  // Impressions. After billing_entities and purchase_orders, which it references; idempotent.
+  await pool.query(migration('20261208120000_po_booked_under.sql'));
 
   // Finance ledger core — the thirteen fin_* tables: books, years, months,
   // groups, ledgers, vouchers, access, rules, audit, Tally import. New tables

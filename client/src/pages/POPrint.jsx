@@ -6,6 +6,7 @@ import { Button, ExportMenu } from '../components/ui.jsx';
 import { lineTaxable, lineAmount, poTotals } from '../lib/poTotals.js';
 import { plateLinePrintSpec } from '../components/plateIdentity.jsx';
 import { rupeesInWords } from '../lib/amountWords.js';
+import { poIssuer } from '../lib/poIssuer.js';
 import { kgPerSheet, packets, totalWeight, packetRate, ratePerKgFromSheet } from '../lib/boardMath.js';
 import { Printer, ArrowLeft } from 'lucide-react';
 
@@ -63,9 +64,10 @@ export default function POPrint() {
 
   if (!po) return null;
 
-  const co = po.company || {};
-  const coName = co.name || 'Colour Impressions';
-  const coAddr = [co.address, co.city, co.state].filter(Boolean).join(', ');
+  // The issuing company (letterhead, Bill To, signatory) is the one the PO was
+  // booked under — Darbi Print Pack or Colour Impressions. Delivery is always
+  // to Colour Impressions' works.
+  const { issuer, billTo, deliverTo, booked } = poIssuer(po);
   const t = poTotals(po.lines, { freight: po.freight, taxKind: po.tax_kind, round_off: po.round_off });
   const totalQty = po.lines.reduce((s, l) => s + (+l.qty || 0), 0);
   const intra = t.taxKind === 'intra';
@@ -94,6 +96,7 @@ export default function POPrint() {
             title: `Purchase Order ${po.po_number}`,
             subtitle: `${po.vendor_name}${po.expected_date ? ` · expected ${fmt.date(po.expected_date)}` : ''}`,
             meta: [
+              booked ? `Booked under ${issuer.name}` : null,
               intra ? 'CGST + SGST · Intra-state' : 'IGST · Inter-state',
               po.status ? STATUS_LABEL[po.status] || po.status : null,
               po.pr_number ? `Against ${po.pr_number}` : null,
@@ -137,9 +140,9 @@ export default function POPrint() {
         {/* Header */}
         <div className="flex items-start justify-between border-b-2 border-ink-900 pb-4">
           <div>
-            <h1 className="text-xl font-extrabold tracking-wide text-ink-900">{coName.toUpperCase()}</h1>
-            <p className="text-xs text-gray-500">Manufacturers of Printed Packaging Cartons — Pharma &amp; FMCG</p>
-            {coAddr && <p className="mt-1 text-xs text-gray-600">{coAddr}{co.gstin ? ` · GSTIN: ${co.gstin}` : ''}</p>}
+            <h1 className="text-xl font-extrabold tracking-wide text-ink-900">{issuer.name.toUpperCase()}</h1>
+            <p className="text-xs text-gray-500">{issuer.tagline}</p>
+            {issuer.address && <p className="mt-1 text-xs text-gray-600">{issuer.address}{issuer.gstin ? ` · GSTIN: ${issuer.gstin}` : ''}</p>}
           </div>
           <div className="text-right">
             <div className="text-sm font-extrabold text-brand-600">PURCHASE ORDER</div>
@@ -152,7 +155,7 @@ export default function POPrint() {
         </div>
 
         {/* Supplier + Deliver-to */}
-        <div className="mt-4 grid grid-cols-2 gap-4">
+        <div className={`mt-4 grid gap-4 ${booked ? 'grid-cols-3' : 'grid-cols-2'}`}>
           <div className="rounded-lg border border-gray-200 p-3">
             <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Supplier</div>
             <div className="mt-1 font-bold text-gray-900">{po.vendor_name}</div>
@@ -162,12 +165,26 @@ export default function POPrint() {
             {po.vendor_contact && po.vendor_contact !== po.vendor_name && <div className="mt-0.5 text-xs text-gray-500">Attn: {po.vendor_contact}</div>}
             {po.vendor_phone && <div className="text-xs text-gray-500">Ph: {po.vendor_phone}</div>}
           </div>
-          <div className="rounded-lg border border-gray-200 p-3">
-            <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Deliver / Bill To</div>
-            <div className="mt-1 font-bold text-gray-900">{coName} — Works</div>
-            {coAddr && <div className="text-xs text-gray-600">{coAddr}</div>}
-            {co.gstin && <div className="mt-0.5 text-xs text-gray-500">GSTIN: {co.gstin}{co.state_code ? ` · State code ${co.state_code}` : ''}</div>}
-          </div>
+          {booked ? <>
+            <div className="rounded-lg border border-gray-200 p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Bill To</div>
+              <div className="mt-1 font-bold text-gray-900">{billTo.name}</div>
+              {billTo.address && <div className="text-xs text-gray-600">{billTo.address}</div>}
+              {billTo.gstin && <div className="mt-0.5 text-xs text-gray-500">GSTIN: {billTo.gstin}{billTo.state_code ? ` · State code ${billTo.state_code}` : ''}</div>}
+            </div>
+            <div className="rounded-lg border border-gray-200 p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Deliver To</div>
+              <div className="mt-1 font-bold text-gray-900">{deliverTo.name} — Works</div>
+              {deliverTo.address && <div className="text-xs text-gray-600">{deliverTo.address}</div>}
+            </div>
+          </> : (
+            <div className="rounded-lg border border-gray-200 p-3">
+              <div className="text-[10px] font-bold uppercase tracking-wide text-gray-400">Deliver / Bill To</div>
+              <div className="mt-1 font-bold text-gray-900">{billTo.name} — Works</div>
+              {billTo.address && <div className="text-xs text-gray-600">{billTo.address}</div>}
+              {billTo.gstin && <div className="mt-0.5 text-xs text-gray-500">GSTIN: {billTo.gstin}{billTo.state_code ? ` · State code ${billTo.state_code}` : ''}</div>}
+            </div>
+          )}
         </div>
 
         {/* Order meta */}
@@ -335,7 +352,9 @@ export default function POPrint() {
           <ol className="mt-1 list-decimal space-y-0.5 pl-4">
             <li>Deliver to works quoting this PO number with a batch-wise packing list.</li>
             <li>Material is subject to incoming QC — rejections are returned at the supplier's cost.</li>
-            <li>Tax invoice must quote this PO number, HSN codes and GST as charged above.</li>
+            <li>Tax invoice must quote this PO number, HSN codes and GST as charged above.{booked
+              ? ` Raise it in the name of ${billTo.name}${billTo.gstin ? ` (GSTIN ${billTo.gstin})` : ''}; deliver to ${deliverTo.name} works.`
+              : ''}</li>
             <li>Short or excess supply beyond ±2% requires prior written approval.</li>
           </ol>
         </div>
@@ -345,7 +364,7 @@ export default function POPrint() {
           <div className="border-t border-gray-300 pt-2">
             Prepared By{po.created_by ? <div className="text-[10px] text-gray-400">{po.created_by}</div> : null}
           </div>
-          <div className="border-t border-gray-300 pt-2">For {coName} — Authorised Signatory</div>
+          <div className="border-t border-gray-300 pt-2">For {issuer.name} — Authorised Signatory</div>
         </div>
       </div>
     </div>

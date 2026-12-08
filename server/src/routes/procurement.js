@@ -10,6 +10,7 @@ import { audit, nextNumber, lockDocNumber, notify, grnLooseSheets, EFF_BOARD_ID,
 import { cartonLineBlock } from '../carton-parts.js';
 import { planProcurementDelete } from '../procurement-delete.js';
 import { requireRole } from '../auth.js';
+import { billingEntity, poBookedUnderId } from '../billing-entity.js';
 import { resolveRatePerKg, ratePerSheet, totalWeight } from '../board-math.js';
 import { normalisePurpose } from '../replenishment.js';
 import { mirrorTargets, gangPrShares, stockSurplus, lineNeed, heldFor, incomingFor, coverSuggestions, claimsByBoard } from '../board-allocation.js';
@@ -832,9 +833,10 @@ r.post('/requisitions/:id/reassign', canBuy, async (req, res, next) => {
 r.post('/requisitions/:id/convert', canBuy, async (req, res, next) => {
   try {
     const { vendor_id, expected_date, vendor_notes, payment_terms, delivery_terms, reference,
-            tax_kind, freight, round_off, lines: bodyLines } = req.body;
+            tax_kind, freight, round_off, lines: bodyLines, billing_entity_id } = req.body;
     if (!vendor_id) return res.status(400).json({ error: 'Vendor is required' });
     const poId = await tx(async (qc, oc) => {
+      const bookedUnder = await poBookedUnderId(billing_entity_id, oc);
       const pr = await oc('SELECT * FROM requisitions WHERE id=$1 FOR UPDATE', [req.params.id]);
       if (!pr) throw Object.assign(new Error('Requisition not found'), { status: 404 });
       if (pr.status !== 'approved')
@@ -864,11 +866,11 @@ r.post('/requisitions/:id/convert', canBuy, async (req, res, next) => {
       const [po] = await qc(
         `INSERT INTO purchase_orders (po_number, vendor_id, requisition_id, expected_date,
                                       vendor_notes, payment_terms, delivery_terms, reference,
-                                      tax_kind, freight, round_off, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+                                      tax_kind, freight, round_off, created_by, billing_entity_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
         [po_number, vendor_id, pr.id, expected_date || pr.needed_by || null,
          vendor_notes || null, payment_terms || null, delivery_terms || null, reference || null,
-         tax_kind || 'intra', +freight || 0, +round_off || 0, req.user.name]);
+         tax_kind || 'intra', +freight || 0, +round_off || 0, req.user.name, bookedUnder]);
       await insertPoLines(qc, po.id, lines);
       await qc(`UPDATE requisitions SET status='converted', purchase_order_id=$1 WHERE id=$2`, [po.id, pr.id]);
       await audit('purchase_order', po.id, 'create_from_pr', po_number, qc, req.user.name);
@@ -885,10 +887,11 @@ r.post('/purchase-orders/from-requisitions', canBuy, async (req, res, next) => {
   try {
     const { requisition_ids, vendor_id, expected_date, rates = {},
             vendor_notes, payment_terms, delivery_terms, reference,
-            tax_kind, freight, round_off } = req.body;
+            tax_kind, freight, round_off, billing_entity_id } = req.body;
     if (!vendor_id) return res.status(400).json({ error: 'Vendor is required' });
     if (!requisition_ids?.length) return res.status(400).json({ error: 'Select at least one requisition' });
     const poId = await tx(async (qc, oc) => {
+      const bookedUnder = await poBookedUnderId(billing_entity_id, oc);
       const vendor = await oc('SELECT * FROM vendors WHERE id=$1', [vendor_id]);
       if (!vendor) throw Object.assign(new Error('Vendor not found'), { status: 404 });
       const prs = [];
@@ -904,11 +907,11 @@ r.post('/purchase-orders/from-requisitions', canBuy, async (req, res, next) => {
       const [po] = await qc(
         `INSERT INTO purchase_orders (po_number, vendor_id, expected_date,
                                       vendor_notes, payment_terms, delivery_terms, reference,
-                                      tax_kind, freight, round_off, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+                                      tax_kind, freight, round_off, created_by, billing_entity_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
         [po_number, vendor_id, expected_date || earliest,
          vendor_notes || null, payment_terms || null, delivery_terms || null, reference || null,
-         tax_kind || 'intra', +freight || 0, +round_off || 0, req.user.name]);
+         tax_kind || 'intra', +freight || 0, +round_off || 0, req.user.name, bookedUnder]);
       // Every requisition line across the selection, grouped by material — one PO
       // line per material, quantities summed by the same rule the convert and
       // direct-PO forms use, HSN/GST from the material master.
@@ -943,11 +946,12 @@ r.post('/purchase-orders/from-requisitions', canBuy, async (req, res, next) => {
 r.get('/purchase-orders', async (_req, res, next) => {
   try {
     const pos = await q(`
-      SELECT po.*, v.name AS vendor_name, pr.pr_number,
+      SELECT po.*, v.name AS vendor_name, pr.pr_number, be.name AS booked_under_name,
              (SELECT COUNT(*)::int FROM requisitions rq WHERE rq.purchase_order_id=po.id) AS source_pr_count,
              (SELECT COUNT(*)::int FROM grns g WHERE g.purchase_order_id=po.id) AS grn_count
       FROM purchase_orders po JOIN vendors v ON v.id=po.vendor_id
       LEFT JOIN requisitions pr ON pr.id=po.requisition_id
+      LEFT JOIN billing_entities be ON be.id=po.billing_entity_id
       ORDER BY po.id DESC`);
     const lines = await q(`
       SELECT pl.*, m.name AS material_name, COALESCE(pl.unit, m.unit) AS unit,
@@ -989,6 +993,8 @@ r.get('/purchase-orders/:id', async (req, res, next) => {
       l.commitments = commitments.get(`${po.id}:${l.material_id}`) || [];
     }
     po.company = await one('SELECT * FROM company_profile ORDER BY id LIMIT 1') || {};
+    // The company the PO paper is issued as. Absent = Colour Impressions (po.company).
+    if (po.billing_entity_id) po.booked_under = await billingEntity({ entity_id: po.billing_entity_id }, one);
     res.json(po);
   } catch (e) { next(e); }
 });
@@ -996,18 +1002,19 @@ r.get('/purchase-orders/:id', async (req, res, next) => {
 r.post('/purchase-orders', canBuy, async (req, res, next) => {
   try {
     const { vendor_id, lines, expected_date, vendor_notes, payment_terms, delivery_terms, reference,
-            tax_kind, freight, round_off } = req.body;
+            tax_kind, freight, round_off, billing_entity_id } = req.body;
     if (!vendor_id || !lines?.length) return res.status(400).json({ error: 'Vendor and at least one line are required' });
     const poId = await tx(async (qc, oc) => {
+      const bookedUnder = await poBookedUnderId(billing_entity_id, oc);
       const po_number = await nextNumber('CI-VPO-', 'purchase_orders', 'po_number', oc);
       const [po] = await qc(
         `INSERT INTO purchase_orders (po_number, vendor_id, expected_date,
                                       vendor_notes, payment_terms, delivery_terms, reference,
-                                      tax_kind, freight, round_off, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+                                      tax_kind, freight, round_off, created_by, billing_entity_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
         [po_number, vendor_id, expected_date || null,
          vendor_notes || null, payment_terms || null, delivery_terms || null, reference || null,
-         tax_kind || 'intra', +freight || 0, +round_off || 0, req.user.name]);
+         tax_kind || 'intra', +freight || 0, +round_off || 0, req.user.name, bookedUnder]);
       // The buyer can type the same board on two rows, and other callers reach
       // this route directly. The order carries each material once, at the rate of
       // its top-most row — exactly what the form confirmed before sending.
@@ -1257,6 +1264,8 @@ r.post('/po-lines/reopen', canBuy, async (req, res, next) => {
 // arrived. Omitted existing lines are removed (only if nothing was received).
 // Duplicate materials collapse to one line, but only among lines with nothing
 // received — a settled line keeps its own row and id, since a GRN points at it.
+// The company a PO is booked under is chosen once, when the PO is created, and
+// never changes afterwards: an edit leaves billing_entity_id as it is.
 r.put('/purchase-orders/:id', canBuy, async (req, res, next) => {
   try {
     const { vendor_id, expected_date, lines, vendor_notes, payment_terms, delivery_terms, reference,
