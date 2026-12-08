@@ -354,12 +354,16 @@ export function replySubject(original, quotationNo, trial = false) {
   return base.slice(0, 300);
 }
 
+// The name a customer mail is signed with: the person's name with no designation in brackets — "Anik Dua (MD)" signs
+// as "Anik Dua" (owner, 8 Dec 2026: plain name by default on drafts from the desk). Their name elsewhere is unchanged.
+export const signName = name => (name == null ? null : String(name).replace(/\s*\([^()]*\)\s*$/, '').trim() || null);
+
 // The reply: greeting, the person's opening words, the rates, the closing words, the signature. Made from
 // the quotation row alone. The customer sees each item's rate a carton at each quantity — no amount column and
 // no total (owner, 3 Nov 2026); the total stays inside, on the quotation row. Always "Dear Sir/Madam", never a name.
 export function composeReply(qt, { sender = null, trialFor = null } = {}) {
   // Signed by the person who sends it, then the company (the company once when there is no name).
-  const signature = [...new Set([sender, 'Colour Impressions'].filter(Boolean))];
+  const signature = [...new Set([signName(sender), 'Colour Impressions'].filter(Boolean))];
   const greet = 'Dear Sir/Madam,';
   const lines = qt.lines || [];
   // After a counter: our first quote and their counter beside the revised rate, on every row that has them.
@@ -409,7 +413,7 @@ export function composeReply(qt, { sender = null, trialFor = null } = {}) {
 // a carton — never our cost, a margin or a loss, and (as on the quotation) no total. `specs`: enquiry id → the details the
 // quotation showed. Signed by the person who presses it.
 export function composeOrderConfirmation(o, { subject = null, sender = null, specs = {} } = {}) {
-  const signature = [...new Set([sender, 'Colour Impressions'].filter(Boolean))];
+  const signature = [...new Set([signName(sender), 'Colour Impressions'].filter(Boolean))];
   const greet = 'Dear Sir/Madam,';
   const opening = 'Thank you for your order. We are pleased to confirm it as below.';
   const closing = 'Please let us know if anything here differs from your order.';

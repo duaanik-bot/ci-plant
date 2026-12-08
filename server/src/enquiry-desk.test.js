@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { computeCosting, quantityBreaks } from './costing-engine.js';
 import {
   parseQuantity, cleanQuantities, cleanItem, cleanMail, priceRows, ceilPaise, stageOf, customerLine, LINE_KEYS,
-  quotationLines, groupByCustomer, customerKey, productKey, isRepeat, composeReply, replySubject, replyRecipient, customerSpecs, sizeText,
+  quotationLines, groupByCustomer, customerKey, productKey, isRepeat, composeReply, signName, replySubject, replyRecipient, customerSpecs, sizeText,
   BACK_TO, broughtBack, UNDO_COLS, mailReplyState, REPLY_FRESH_MS, STALE_CLAIM_MINUTES, autoCostStopped, RESUME_WHY, PRICE_CHANGED_WHY,
 } from './enquiry-desk.js';
 import { quotationPdf, pdfSafe } from './quotation-pdf.js';
@@ -338,6 +338,14 @@ test('the reply carries the final prices and nothing internal', () => {
   assert.match(reply.text, /25,000 cartons at Rs\. 2\.20 a carton$/m);
   for (const out of [reply.text, reply.html]) assert.doesNotMatch(out, /Amount|Total|25,000\.00|option/);
   assert.match(reply.text, /Regards,\nSales desk\nColour Impressions/);
+  // Signed with the plain name, no designation in brackets (owner, 8 Dec 2026).
+  const md = composeReply(QT(), { sender: 'Anik Dua (MD)' });
+  assert.match(md.text, /Regards,\nAnik Dua\nColour Impressions$/);
+  assert.match(md.html, /Regards,<br>Anik Dua<br>Colour Impressions/);
+  assert.doesNotMatch(md.text + md.html, /\(MD\)/);
+  assert.equal(signName('Anik Dua (MD)'), 'Anik Dua');
+  assert.equal(signName('Sales desk'), 'Sales desk');
+  assert.equal(signName(null), null);
   assert.match(composeReply(QT()).text, /Regards,\nColour Impressions$/, 'ends at the signature — no "attached" line (11 Nov 2026)');
   assert.match(reply.html, /<table/);
   assert.deepEqual(leaks(reply.text), []);
