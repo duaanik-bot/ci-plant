@@ -191,3 +191,15 @@ test('dashboardOf: a tile per tab with its count and money; attention points at 
   assert.deepEqual([a.new.tab, a.approve.n, a.counter.n, a.below.n, a.soloss.tab], ['pending', 1, 1, 1, 'won']);
   assert.equal(a.draft, undefined, 'nothing to show is left out');
 });
+
+test('dashboardOf: each tile names its customers, most rows first, and its first products', () => {
+  const d = dashboardOf([
+    row(1, 'new', { status: 'new', customer_name: 'Beta Foods', product_name: 'Tea box' }),
+    row(2, 'new', { status: 'new', customer_name: 'Alpha Pharma', product_name: 'Syrup carton' }),
+    row(3, 'ready', { customer_name: 'Alpha Pharma', product_name: 'Tablet carton' }),
+  ]);
+  const t = Object.fromEntries(d.tiles.map(x => [x.key, x]));
+  assert.deepEqual(t.pending.who, [{ name: 'Alpha Pharma', n: 2 }, { name: 'Beta Foods', n: 1 }]);
+  assert.equal(t.pending.products.length, 3);
+  assert.deepEqual(t.lost.who, []);
+});

@@ -19,6 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator, Check, Copy, ExternalLink, Inbox, Layers, Lock, LockOpen, Mail, PackageCheck, Plus, RefreshCw, RotateCcw, Send, Settings, Trash2, X } from 'lucide-react';
 import { api } from '../../api.js';
 import { storage } from '../../lib/safeStorage.js';
+import { isCardTier, useTier } from '../../lib/tier.js';
 import { Button, Checkbox, DataTable, Field, Input, Modal, Select, SelectionDock, SubTabs, Textarea, useToast } from '../../components/ui.jsx';
 import {
   BANDS, BAND_STEPS, COST_STAGES, DECISION_ROW, DESK_STAGES, awaitsDecision, batchesOf, bookedPL, customersOf, dashboardOf, decisionOf, decisionSummary, DESK_TABS, PILL_TONE, PRICE_STAGES, QUOTE_LABEL, QUOTE_TONE, STAGE_BACKWARD, STAGE_TONE, adjustPrice, bandOf, rowsOfTab, approveSummary, approveTone, autoCostLines, autoCostTone, autoPill, dateText, fetchQueuedText, fetchWaitText, heldLine, mailboxNote, mailboxTag,
@@ -54,8 +55,8 @@ function MailboxBadge({ box }) {
   const tag = mailboxTag(box);
   if (!box) return <span className={`rounded-full px-2.5 py-1 text-xs font-bold ${tag.tone}`}>{tag.text}</span>;
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold ${tag.tone}`} title={tag.title}>
-      <Mail size={13} />{tag.text}
+    <span className={`inline-flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-bold leading-tight sm:text-xs ${tag.tone}`} title={tag.title}>
+      <Mail size={13} className="shrink-0" />{tag.text}
       {box.gmail ? (box.gmail.last_error ? ' · Gmail needs connecting again' : ' · drafts saved by CI Plant') : ''}
     </span>
   );
@@ -196,16 +197,37 @@ function Dashboard({ rows, onOpen }) {
   const d = dashboardOf(rows);
   const dec = d.decisions;
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+    <div className="space-y-3 sm:space-y-4">
+      {/* Two abreast on a phone, three on an upright iPad, six on a desktop — and each names whose rows they are, so the
+          number is never all there is (owner, 9 Dec 2026). The whole tile opens its tab. */}
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 md:grid-cols-3 xl:grid-cols-6">
         {d.tiles.map(t => (
           <button key={t.key} type="button" onClick={() => onOpen(t.key)}
-            className={`rounded-2xl p-3 text-left ring-1 transition hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(29,29,31,0.10)] ${TILE_TONE[t.key]}`}>
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{t.label}</div>
-            <div className="mt-1 text-3xl font-black tabular-nums text-[#1D1D1F]">{t.n}</div>
-            <div className="text-[11px] text-slate-500">{t.n ? `${t.customers} customer${t.customers === 1 ? '' : 's'}` : 'nothing here'}</div>
+            className={`flex min-w-0 flex-col justify-start rounded-2xl p-2.5 text-left ring-1 transition hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(29,29,31,0.10)] sm:p-3 ${TILE_TONE[t.key]}`}>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="truncate text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:text-[11px]">{t.label}</span>
+              <span aria-hidden className="text-[11px] font-semibold text-brand-700">→</span>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-black tabular-nums text-[#1D1D1F] sm:text-3xl">{t.n}</span>
+              <span className="truncate text-[11px] text-slate-500">{t.n ? `${t.customers} customer${t.customers === 1 ? '' : 's'}` : 'nothing here'}</span>
+            </div>
+            {t.who.length > 0 && (
+              <ul className="mt-1 space-y-px text-[11px] leading-snug text-[#1D1D1F]">
+                {t.who.map(c => (
+                  <li key={c.name} className="flex min-w-0 gap-1">
+                    <span className="min-w-0 truncate font-semibold">{c.name}</span>
+                    <span className="shrink-0 tabular-nums text-slate-500">· {c.n}</span>
+                  </li>
+                ))}
+                {t.customers > t.who.length && <li className="text-slate-500">+ {t.customers - t.who.length} more</li>}
+              </ul>
+            )}
+            {t.products.length > 0 && t.n <= 3 && (
+              <div className="mt-0.5 truncate text-[10px] text-slate-500" title={t.products.join(' · ')}>{t.products.join(' · ')}</div>
+            )}
             {t.priced > 0 && (
-              <div className="mt-2 text-xs">
+              <div className="mt-1.5 text-[11px] sm:text-xs">
                 <div><b>{rupees(t.value, 0)}</b> <span className="text-slate-500">at our price</span></div>
                 <div className={t.profit < 0 ? 'font-bold text-red-700' : 'font-bold text-emerald-700'}>
                   {t.profit < 0 ? '−' : '+'}{rupees(Math.abs(t.profit), 0)}{t.pct != null && ` · ${t.pct < 0 ? '−' : '+'}${Math.abs(t.pct).toFixed(1)}%`}
@@ -213,7 +235,6 @@ function Dashboard({ rows, onOpen }) {
                 </div>
               </div>
             )}
-            <div className="mt-2 text-[11px] font-semibold text-brand-700">Open →</div>
           </button>
         ))}
       </div>
@@ -293,17 +314,20 @@ const COUNT_CHIP = [
 function BatchCards({ batches, picked, statuses, flash, onTick, onOpen, onList, empty }) {
   if (!batches.length) return <div className="glass rounded-2xl p-6 text-center text-sm text-slate-500">{empty}</div>;
   return (
-    <div className="grid gap-3 xl:grid-cols-2">
+    <div className="grid grid-cols-1 gap-2 sm:gap-3 xl:grid-cols-2">
       {batches.map(b => {
         const n = b.rows.filter(r => picked.includes(r.id)).length;
         const all = n === b.rows.length;
         return (
-          <section key={b.key} className={`glass rounded-2xl p-3 ring-1 ${all ? 'ring-brand-400' : 'ring-transparent'}`}>
-            <div className="flex flex-wrap items-start gap-2">
-              <div className="min-w-0 flex-1">
+          <section key={b.key} className={`glass min-w-0 rounded-2xl p-2.5 ring-1 sm:p-3 ${all ? 'ring-brand-400' : 'ring-transparent'}`}>
+            <div className="flex flex-wrap items-start gap-x-2 gap-y-1.5">
+              {/* at least 11rem for the customer: on a phone the two buttons drop under the name instead of cutting it */}
+              <div className="min-w-[11rem] flex-1">
                 <div className="truncate text-sm font-bold text-[#1D1D1F]">{b.customer}</div>
-                <div className="truncate text-[11px] text-slate-500">{b.mail_id ? `M${b.mail_id} · ` : ''}{b.subject ? `“${b.subject}” · ` : ''}{dateText(b.received)}
-                  {' · '}{b.rows.length} product{b.rows.length === 1 ? '' : 's'}{b.of && b.of > b.rows.length ? ` here of ${b.of}` : ''}</div>
+                {/* count and date first, the mail subject last: up to two lines, so a long subject never hides the count */}
+                <div className="line-clamp-2 break-words text-[11px] text-slate-500" title={b.subject || undefined}>
+                  {b.rows.length} product{b.rows.length === 1 ? '' : 's'}{b.of && b.of > b.rows.length ? ` here of ${b.of}` : ''}
+                  {' · '}{dateText(b.received)}{b.mail_id ? ` · M${b.mail_id}` : ''}{b.subject ? ` · “${b.subject}”` : ''}</div>
               </div>
               <button type="button" onClick={() => onTick(b)}
                 className={`rounded-full px-3 py-1 text-xs font-bold ring-1 ${all ? 'bg-brand-600 text-white ring-brand-600' : 'bg-white text-brand-700 ring-brand-200 hover:bg-brand-50'}`}>
@@ -337,10 +361,10 @@ function BatchCards({ batches, picked, statuses, flash, onTick, onOpen, onList, 
                       className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-brand-50/60 ${DECISION_ROW[decisionOf(e)] || ''} ${e.id === flash ? 'desk-flash-row ring-2 ring-inset ring-brand-400' : ''}`}>
                       <span className={`h-2 w-2 shrink-0 rounded-full ${picked.includes(e.id) ? 'bg-brand-600' : 'bg-slate-200'}`} />
                       <span className="min-w-0 flex-1 truncate font-semibold text-[#1D1D1F]" title={e.product_name}>{e.product_name || '—'}</span>
-                      <span className="w-20 text-right tabular-nums text-slate-600">{quantitiesText((e.quantities || []).slice(0, 1))}</span>
-                      <span className="w-16 text-right font-bold tabular-nums">{price > 0 ? rupees(price, 2) : '—'}</span>
-                      <span className={`w-14 text-right text-[10px] font-semibold ${pct == null ? 'text-slate-300' : pct < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{pct == null ? '' : `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(1)}%`}</span>
-                      <span className={`w-36 truncate rounded-full px-2 py-0.5 text-center text-[10px] font-bold ${STAGE_TONE[e.stage] || 'bg-slate-100 text-slate-600'}`}>{statuses?.[e.stage] || e.stage}</span>
+                      <span className="shrink-0 text-right tabular-nums text-slate-600 sm:w-20">{quantitiesText((e.quantities || []).slice(0, 1))}</span>
+                      <span className="shrink-0 text-right font-bold tabular-nums sm:w-16">{price > 0 ? rupees(price, 2) : '—'}</span>
+                      <span className={`hidden w-14 text-right text-[10px] font-semibold sm:inline ${pct == null ? 'text-slate-300' : pct < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{pct == null ? '' : `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(1)}%`}</span>
+                      <span className={`max-w-[7rem] shrink-0 truncate rounded-full px-2 py-0.5 text-center text-[10px] font-bold sm:w-36 sm:max-w-none ${STAGE_TONE[e.stage] || 'bg-slate-100 text-slate-600'}`}>{statuses?.[e.stage] || e.stage}</span>
                     </button>
                   </li>
                 );
@@ -428,6 +452,7 @@ function UndoBar({ last, onUndo, onClose }) {
 
 export default function EnquiryDesk({ boot, customers = [], focus = null }) {
   const toast = useToast();
+  const cardView = isCardTier(useTier());
   const [desk, setDesk] = useState(null);
   // Pending · Sent · All (21 Nov 2026); Orders, Dropped and Settings to the side.
   // The desk opens on its Dashboard (21 Nov 2026).
@@ -876,12 +901,41 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
   const orderCol = { key: 'order', label: '', render: orderButton };
   const whyCol = { key: 'dropped_reason', label: 'Why', render: e => <span className="text-xs text-slate-600">{e.dropped_reason || '—'}</span> };
   // No. carries the date received (and sorts by it), so the three money columns have the room.
-  const noCol = { ...baseCols[0], sortValue: baseCols[1].sortValue, render: e => (
+  const noCol = { ...baseCols[0], card: 'ref', sortValue: baseCols[1].sortValue, render: e => (
     <div>{baseCols[0].render(e)}<div className="mt-0.5 text-[10px] text-slate-500">{dateText(e.mail_received_at || e.created_at)}</div></div>
   ) };
+  // On a phone or an upright iPad each row is a card (owner, 9 Dec 2026: "the name of the product or name of the person is
+  // not there. Only the number is there"): the number small on top, the customer as the title, the product under it. The three
+  // price columns are the work once a row is priced, so they sit on the card's face then; before that they are empty and wait
+  // behind Details. Cost it / Open costing is the card's verb, in its footer.
+  const priced = ['finalise', 'sent', 'won', 'all'].includes(tab);
+  const money = col => ({ ...col, card: priced ? 'metric' : 'detail' });
+  // The card's own short forms (the desktop table never sees them): number, tag and date on one line; the quantities beside
+  // the size; the costing number and its button only, no "none yet".
+  const refCol = !cardView ? noCol : { ...noCol, render: e => (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <span className="font-bold text-brand-600">{e.enquiry_no}</span><NewTags e={e} />
+      {e.mail_id ? <MailTag e={e} onPickMail={pickMail} /> : null}
+      <span>{dateText(e.mail_received_at || e.created_at)}</span>
+    </span>
+  ) };
+  const productCol = !cardView ? baseCols[3] : { ...baseCols[3], render: e => (
+    <span>
+      <span className="font-semibold text-[#1D1D1F]">{e.product_name || '—'}</span>
+      <span className="block text-[11px] text-slate-500">
+        {[e.size_text && `${e.size_text} mm`, (e.quantities || []).length && `Qty ${quantitiesText(e.quantities)}`].filter(Boolean).join(' · ')}
+      </span>
+    </span>
+  ) };
+  const cardCost = !cardView ? costingCol : { ...costingCol, card: 'actions', render: e => (
+    <span className="flex items-center gap-2">
+      {e.costing_no && <span className={`text-[11px] font-bold ${e.costing_live ? 'text-[#1D1D1F]' : 'text-slate-400 line-through'}`}>{e.costing_no}</span>}
+      {([...COST_STAGES, ...PRICE_STAGES].includes(e.stage) || (e.stage === 'ordered' && e.costing_live)) && costButton(e)}
+    </span>
+  ) };
   const columns = tab === 'dropped' ? [...baseCols.slice(0, 5), whyCol]
-    : tab === 'sent' ? [noCol, baseCols[2], baseCols[3], calcCol, giveCol, askCol, baseCols[5], orderCol]
-      : [noCol, baseCols[2], baseCols[3], calcCol, giveCol, askCol, costingCol, baseCols[5], orderCol];
+    : tab === 'sent' ? [refCol, baseCols[2], productCol, money(calcCol), money(giveCol), money(askCol), baseCols[5], orderCol]
+      : [refCol, baseCols[2], productCol, money(calcCol), money(giveCol), money(askCol), cardCost, baseCols[5], orderCol];
   const tableRows = shown;
 
   const savePrices = async (list, { quiet = false } = {}) => {
@@ -1039,18 +1093,27 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
 
   return (
     <div>
-      <div className="glass mb-4 flex flex-wrap items-center gap-3 rounded-2xl p-3">
+      {/* The mailbox bar (owner, 9 Dec 2026: "a big bar over there taking a lot of space"): on a phone it stood ~410px tall —
+          the badge, a wrapped status line running under three full-size buttons. Now the mailbox and the three buttons share
+          one or two short rows, short labels on a phone, and the last fetch is a single small line at the end. */}
+      <div className="glass mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl px-2.5 py-2 sm:mb-4 sm:p-3">
         <MailboxBadge box={desk.in_use} />
-        <div className="min-w-0 flex-1"><JobLine job={lastFetch} cloud={desk.cloud} /></div>
-        <Button variant="secondary" size="sm" onClick={() => setOpen('new')}><Plus size={14} className="mr-1 inline" />Add an enquiry</Button>
-        <Button variant="secondary" size="sm" onClick={() => fetchMail('trial')}
-          title={`Only the mail that came to ${mailboxEmail(desk, 'trial') || 'the trial mailbox'} — read by the Claude on the owner's Mac`}>
-          <Mail size={13} className="mr-1 inline" />Fetch from dua.anik
-        </Button>
-        <Button onClick={() => fetchMail('business')}
-          title={`The company mailbox ${mailboxEmail(desk, 'business') || ''} — ${desk.cloud?.business?.linked ? 'Claude in the cloud reads it at once (the office AVS still reads it at its own hours)' : "read at the office computer's next AVS run; link Claude in the cloud in Settings to read it at once"}`}>
-          <Inbox size={15} className="mr-1.5 inline" />Fetch from mail
-        </Button>
+        <div className="order-last min-w-0 basis-full truncate text-[11px] sm:order-none sm:basis-0 sm:flex-1 sm:whitespace-normal">
+          <JobLine job={lastFetch} cloud={desk.cloud} />
+        </div>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setOpen('new')} title="Add an enquiry">
+            <Plus size={14} className="mr-1 inline" /><span className="sm:hidden">Add</span><span className="hidden sm:inline">Add an enquiry</span>
+          </Button>
+          <Button variant="secondary" size="sm" onClick={() => fetchMail('trial')}
+            title={`Only the mail that came to ${mailboxEmail(desk, 'trial') || 'the trial mailbox'} — read by the Claude on the owner's Mac`}>
+            <Mail size={13} className="mr-1 inline" /><span className="sm:hidden">dua.anik</span><span className="hidden sm:inline">Fetch from dua.anik</span>
+          </Button>
+          <Button size="sm" onClick={() => fetchMail('business')}
+            title={`The company mailbox ${mailboxEmail(desk, 'business') || ''} — ${desk.cloud?.business?.linked ? 'Claude in the cloud reads it at once (the office AVS still reads it at its own hours)' : "read at the office computer's next AVS run; link Claude in the cloud in Settings to read it at once"}`}>
+            <Inbox size={14} className="mr-1 inline" />Fetch from mail
+          </Button>
+        </div>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <SubTabs views={views} active={tab} onChange={k => { setTab(k); setSearch(''); }} />

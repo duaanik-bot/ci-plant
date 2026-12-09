@@ -499,14 +499,15 @@ div.ci-row-alarm-soft {
 }
 
 /* Card grids — every card surface (phones AND upright tablets) shares one
-   rule: as many 330px-plus columns as the rail can hold. A Redmi portrait
+   rule: as many 280px-plus columns as the rail can hold (330 until 9 Dec 2026;
+   the cards are denser now, and a 12.9" iPad upright takes three). A Redmi portrait
    (~711-800px effective) and an iPad upright get two abreast; an iPhone
    portrait honestly holds one; an iPhone on its side gets two. Guarded to
    the card tiers so desktop never sees it. */
 @media (max-width: 767.98px), ((min-width: 768px) and (pointer: coarse) and (orientation: portrait)), ((pointer: coarse) and (orientation: landscape) and (min-width: 744px) and (max-width: 1023.98px) and (min-height: 450px)) {
   .ci-card-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
     align-items: start;
   }
   .ci-card-span { grid-column: 1 / -1; }
@@ -622,7 +623,16 @@ div.ci-row-alarm-soft {
   textarea { font-size: 16px !important; }
   /* The page title band — 26px already, but its bottom margin is desktop-sized. */
   .module-page-title { font-size: 22px; }
-  .module-page-subtitle { font-size: 13px; }
+  /* Two lines at most on a phone (owner, 9 Dec 2026: "in the lesser space we
+     should be able to see more"): the page's explanation used to take three or
+     four lines before the first figure. */
+  .module-page-subtitle {
+    font-size: 13px;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
 
   /* Floating layers clear the 64px bottom tab bar (+ home-bar inset). Toasts
      also stretch across the width — a 320px capsule hugging one corner of a
@@ -1256,4 +1266,23 @@ html.ci-duo .ci-header-pop { right: max(0.75rem, var(--sar)); }
   table.ci-autocards tr.ci-row-alarm-soft > td { background: transparent; }
   table.ci-autocards tr.ci-row-alarm { background: rgba(255, 59, 48, 0.07); border-color: rgba(255, 59, 48, 0.28); }
   table.ci-autocards tr.ci-row-alarm-soft { background: rgba(255, 59, 48, 0.04); border-color: rgba(255, 59, 48, 0.2); }
+}
+
+/* ═══ Card head on a narrow card ═════════════════════════════════════════════
+   A card two abreast (the unfolded iPhone Duo, an upright iPad) is ~280px wide.
+   With the status block beside the name, the name got ~140px and broke over
+   two lines, the number over three. Under 360px of card, the status climbs onto
+   the number's line instead and the name and its subtitle take the full width.
+   Cards without a number line keep the status beside the name, as before. */
+.ci-dcard { container: cicard / inline-size; }
+@container cicard (max-width: 359.98px) {
+  .ci-dcard-head.has-ref { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0.5rem; row-gap: 0; align-items: start; }
+  .ci-dcard-head.has-ref.has-check { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 0.625rem; }
+  .ci-dcard-head.has-ref .ci-dcard-text { display: contents; }
+  .ci-dcard-head.has-ref .ci-dcard-check { grid-row: 1 / span 3; }
+  .ci-dcard-head.has-ref .ci-dcard-ref { grid-row: 1; align-self: center; margin-bottom: 0; }
+  .ci-dcard-head.has-ref .ci-dcard-status { grid-row: 1; grid-column: -2; margin-bottom: 0.25rem; max-width: 6.5rem; }
+  .ci-dcard-head.has-ref .ci-dcard-status > .w-28 { width: 6.5rem; }
+  .ci-dcard-head.has-ref .ci-dcard-title,
+  .ci-dcard-head.has-ref .ci-dcard-sub { grid-column: -3 / -1; }
 }

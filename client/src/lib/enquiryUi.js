@@ -183,7 +183,11 @@ export function dashboardOf(rows = []) {
     let value = 0, cost = 0, priced = 0;
     for (const e of rs) { const m = moneyOf(e); if (m) { value += m.value; cost += m.cost; priced++; } }
     return { key: t.key, label: t.label, n: rs.length, priced, value, cost, profit: priced ? value - cost : null,
-      pct: cost ? ((value - cost) / cost) * 100 : null, customers: new Set(rs.map(e => e.customer_name || e.contact_email)).size };
+      pct: cost ? ((value - cost) / cost) * 100 : null, customers: new Set(rs.map(e => e.customer_name || e.contact_email)).size,
+      // Who is behind the number (owner, 9 Dec 2026: "only the number is there, and we have to open it up"): the customers,
+      // most rows first, and the first products — so a tile says whose enquiries they are without being opened.
+      who: customersOf(rs).slice(0, 3),
+      products: rs.slice(0, 3).map(e => e.product_name).filter(Boolean) };
   });
   const lossOnSO = rows.filter(e => (bookedPL(e)?.actual?.total ?? 0) < 0);
   const attention = [

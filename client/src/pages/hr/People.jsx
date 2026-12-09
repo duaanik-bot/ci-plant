@@ -188,7 +188,7 @@ export default function People({ level }) {
         </button>
       ) },
     { key: 'department', label: 'Department', render: r => r.department || '—', export: r => r.department || '' },
-    { key: 'channel', label: 'Channel', sortValue: r => labelOf(r.pay_channel),
+    { key: 'channel', label: 'Channel', card: 'detail', sortValue: r => labelOf(r.pay_channel),
       render: r => (canToggle && !r.pay_hidden
         ? <PayChannelSelect personId={r.id} name={r.name} value={r.pay_channel} channels={channels} onChanged={() => load()} />
         : labelOf(r.pay_channel) || '—'), export: r => labelOf(r.pay_channel) },

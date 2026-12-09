@@ -5,6 +5,7 @@ import { X, Search, AlertTriangle, CheckCircle2, Info, Inbox, Check, ChevronDown
 import { filtersDirty, dirtyFilterLabels, applyFilterReset } from '../lib/filterReset.js';
 import { squash, matchesTerm } from '../lib/searchKey.js';
 import { isCardTier, isTouchTier, useTier } from '../lib/tier.js';
+import { classifyColumns } from '../lib/cardShape.js';
 import { odDays, odExport, odTone, OD_BANDS } from '../lib/odDays.js';
 import { createBusyGuard } from '../lib/busyClick.js';
 
@@ -1275,43 +1276,8 @@ function normalizeSortValue(value) {
 const ROW_WINDOW = 60;
 
 // ─── Phone cards — how a DataTable reads on a handset ────────────────────────
-// A column may declare its card role explicitly (`card: 'title' | 'subtitle' |
-// 'status' | 'metric' | 'detail' | 'actions' | 'hide'`); columns that don't are
-// classified by shape — first column titles the card, right-aligned columns are
-// metrics, a key smelling of status wears the chip, trailing render-only
-// columns are actions. Every page therefore gets a sane card for free, and any
-// page can then say exactly what it means.
-function classifyColumns(columns, faceLimit = 4) {
-  const metrics = [], actions = [], details = [], face = [];
-  let title = null, subtitle = null, status = null;
-  for (const c of columns) {
-    const role = c.card;
-    if (role === 'hide') continue;
-    if (role === 'title') { title = c; continue; }
-    if (role === 'subtitle') { subtitle = c; continue; }
-    if (role === 'status') { status = c; continue; }
-    // 'face' is for a CONTROL or chip that must be reachable without opening
-    // Details — a set-type menu, a gang chip. It renders bare (no caption) in
-    // a wrap-flow band under the title, so a chip stays a chip.
-    if (role === 'face') { face.push(c); continue; }
-    if (role === 'metric') { metrics.push(c); continue; }
-    if (role === 'actions') { actions.push(c); continue; }
-    if (role === 'detail') { details.push(c); continue; }
-    const key = String(c.key || '');
-    const label = String(c.label || '');
-    if (!title) { title = c; continue; }
-    if (key.startsWith('_') || label === '' || /^actions?$/i.test(label)) { actions.push(c); continue; }
-    if (!status && /status|stage|state/.test(key.toLowerCase())) { status = c; continue; }
-    if (c.align === 'right') { metrics.push(c); continue; }
-    if (!subtitle) { subtitle = c; continue; }
-    details.push(c);
-  }
-  // A card face holds four figures comfortably; the rest wait behind Details.
-  // A page whose card IS the working surface (Planning) raises the limit.
-  const faceMetrics = metrics.slice(0, faceLimit);
-  const moreMetrics = metrics.slice(faceLimit);
-  return { title, subtitle, status, face, metrics: faceMetrics, actions, details: [...moreMetrics, ...details] };
-}
+// Which column titles the card, which ride the face and which wait behind
+// Details: lib/cardShape.js (a name titles the card, never a bare number).
 
 const cellValue = (c, r) => (c.render ? c.render(r) : r[c.key] ?? '—');
 
@@ -1649,6 +1615,15 @@ export function DataTable({
             const firstOfGroup = gKey && (i === 0 || groupBy(display[i - 1]) !== gKey);
             const open = openCards.has(rowId);
             const hasDetails = shape.details.length > 0;
+            // A metric that is '—' for THIS row says nothing — a film has no
+            // GSM, a bench job no machine. Dead values stay in Details; the
+            // card face only carries live figures.
+            const live = shape.metrics
+              .map(m => [m, cellValue(m, r)])
+              .filter(([, v]) => !(v == null || v === '' || v === '—'));
+            // With nothing behind Details, the row's verbs end the figures
+            // line instead of taking a footer of their own.
+            const verbsHere = !hasDetails && shape.actions.length > 0 && live.length > 0;
             return (
               <Fragment key={rowId}>
                 {firstOfGroup && renderGroupHeader && (
@@ -1662,78 +1637,81 @@ export function DataTable({
                   // wiring only the table below would leave the plant's tablets
                   // pointed at a row they still have to go find.
                   data-row-id={getRowId(r)}
-                  className={`rounded-2xl border p-3 shadow-[inset_0_1px_0_rgba(255,255,255,.9),0_1px_2px_rgba(29,29,31,.04)] ${gKey ? 'border-violet-200 bg-violet-50/50' : checked ? 'border-[#0A84FF]/30 bg-indigo-50/60' : `border-white/70 bg-white/70 ${cardClass}`} ${rowClass?.(r) || ''}`}
+                  className={`ci-dcard rounded-2xl border px-3 py-2.5 shadow-[inset_0_1px_0_rgba(255,255,255,.9),0_1px_2px_rgba(29,29,31,.04)] ${gKey ? 'border-violet-200 bg-violet-50/50' : checked ? 'border-[#0A84FF]/30 bg-indigo-50/60' : `border-white/70 bg-white/70 ${cardClass}`} ${rowClass?.(r) || ''}`}
                   onClick={onRowClick ? e => {
                     if (e.target.closest('button, a, input, select, label, [role="button"]')) return;
                     onRowClick(r);
                   } : undefined}
                 >
-                  <div className="flex items-start gap-2.5">
+                  {/* ci-dcard-head: on a narrow card (two abreast on the unfolded
+                      Duo or an iPad) the status climbs onto the number's line
+                      and the name takes the card's full width — see index.css. */}
+                  <div className={`ci-dcard-head flex items-start gap-2.5 ${shape.ref && shape.status ? 'has-ref' : ''} ${selectable ? 'has-check' : ''}`}>
                     {selectable && (
-                      <input data-reload-safe type="checkbox" className="mt-1 h-5 w-5 shrink-0 rounded border-[#1D1D1F]/20 accent-[#007AFF]"
+                      <input data-reload-safe type="checkbox" className="ci-dcard-check mt-0.5 h-5 w-5 shrink-0 rounded border-[#1D1D1F]/20 accent-[#007AFF]"
                         checked={checked}
                         onClick={e => e.stopPropagation()}
                         onChange={e => onToggleRow?.(r, e.target.checked)} />
                     )}
-                    <div className="min-w-0 flex-1">
-                      <div className="break-words text-[15px] font-bold leading-snug text-[#1D1D1F]">
+                    <div className="ci-dcard-text min-w-0 flex-1">
+                      {/* The register's number (order, enquiry, staff code)
+                          rides small above the name — still there to quote,
+                          no longer standing in for it (owner, 9 Dec 2026). */}
+                      {shape.ref && (
+                        <div className="ci-dcard-ref mb-0.5 flex min-w-0 flex-wrap items-center gap-1 text-[11px] font-semibold leading-tight text-[#86868B] [&_*]:!text-[11px]">
+                          {cellValue(shape.ref, r)}
+                        </div>
+                      )}
+                      <div className="ci-dcard-title break-words text-[14px] font-bold leading-snug text-[#1D1D1F]">
                         {shape.title ? cellValue(shape.title, r) : '—'}
                       </div>
                       {shape.subtitle && (
-                        <div className="mt-0.5 break-words text-[13px] leading-snug text-[#6E6E73]">
+                        <div className="ci-dcard-sub mt-0.5 break-words text-[12px] leading-snug text-[#6E6E73]">
                           {cellValue(shape.subtitle, r)}
                         </div>
                       )}
                     </div>
-                    {/* Status only — actions get their own row below, so a pair
-                        of labelled buttons can never crush the title into a
+                    {/* Status only — the verbs sit in the footer, so a pair of
+                        labelled buttons can never crush the title into a
                         one-character column. */}
                     {shape.status && (
-                      <span className="max-w-[150px] shrink-0" onClick={e => e.stopPropagation()}>{cellValue(shape.status, r)}</span>
+                      <span className="ci-dcard-status max-w-[150px] shrink-0" onClick={e => e.stopPropagation()}>{cellValue(shape.status, r)}</span>
                     )}
                   </div>
-                  {/* Controls, one band: chips the finger reaches for (set
-                      type, gang) on the left, the row's verbs on the right.
-                      They shared a card but not a line before, which left a
-                      dead stripe across every card between them. `ml-auto`
-                      keeps the verbs hard right whether or not a chip is
-                      present, so a card with actions alone reads as it did. */}
-                  {(shape.face.length > 0 || shape.actions.length > 0) && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                  {/* Chips the finger reaches for (set type, gang), bare. */}
+                  {shape.face.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
                       {shape.face.map(f => <span key={f.key} className="min-w-0 [&>*]:align-middle">{cellValue(f, r)}</span>)}
-                      {shape.actions.length > 0 && (
-                        <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-                          {shape.actions.map(a => <span key={a.key} className="[&>*]:align-middle">{cellValue(a, r)}</span>)}
-                        </span>
-                      )}
                     </div>
                   )}
                   {(() => {
-                    // A metric that is '—' for THIS row says nothing — a film
-                    // has no GSM, a bench job no machine. Dead values stay in
-                    // Details; the card face only carries live figures.
-                    const live = shape.metrics
-                      .map(m => [m, cellValue(m, r)])
-                      .filter(([, v]) => !(v == null || v === '' || v === '—'));
+                    // A wrapping row, not a two-column grid: short figures sit
+                    // three or four abreast, and a wide control (a segmented
+                    // picker) takes the line it needs instead of overflowing.
                     return live.length > 0 && (
-                      <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                      <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
                         {live.map(([m, v]) => (
-                          <div key={m.key} className="min-w-0">
-                            <div className="text-[10px] font-bold uppercase tracking-wide text-[#86868B]">{m.label}</div>
+                          <div key={m.key} className="min-w-[72px] max-w-full">
+                            <div className="text-[9.5px] font-bold uppercase leading-tight tracking-wide text-[#86868B]">{m.label}</div>
                             {/* Wraps, never truncates. A clipped value on a card
                                 is information LOST — there is no hover title on
                                 a touch screen to recover it, and a board grade
                                 or a date that ends in an ellipsis is exactly
                                 the "text rendering issue" this card must not
                                 have. Two short lines cost nothing. */}
-                            <div className="text-[13px] font-semibold tabular-nums text-[#1D1D1F] [overflow-wrap:anywhere]">{v}</div>
+                            <div className="text-[13px] font-semibold leading-snug tabular-nums text-[#1D1D1F] [overflow-wrap:anywhere]">{v}</div>
                           </div>
                         ))}
+                        {verbsHere && (
+                          <span className="-mb-1.5 ml-auto flex flex-wrap items-center justify-end gap-1.5 self-end" onClick={e => e.stopPropagation()}>
+                            {shape.actions.map(a => <span key={a.key} className="[&>*]:align-middle">{cellValue(a, r)}</span>)}
+                          </span>
+                        )}
                       </div>
                     );
                   })()}
                   {open && hasDetails && (
-                    <div className="mt-2.5 space-y-1.5 border-t border-[#1D1D1F]/[0.06] pt-2.5">
+                    <div className="mt-2 space-y-1 border-t border-[#1D1D1F]/[0.06] pt-2">
                       {shape.details.map(d => (
                         <div key={d.key} className="flex items-baseline justify-between gap-3">
                           <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[#86868B]">{d.label}</span>
@@ -1742,13 +1720,26 @@ export function DataTable({
                       ))}
                     </div>
                   )}
-                  {hasDetails && (
-                    <button type="button"
-                      onClick={e => { e.stopPropagation(); toggleCard(rowId); }}
-                      className="mt-2 flex h-8 w-full items-center justify-center gap-1 rounded-xl text-[11px] font-bold text-[#007AFF] active:bg-[#0A84FF]/[0.08]">
-                      <ChevronRight size={13} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
-                      {open ? 'Less' : `Details (${shape.details.length})`}
-                    </button>
+                  {/* One footer line: Details on the left, the row's verbs on
+                      the right. Each had a whole row of its own before. */}
+                  {(hasDetails || (shape.actions.length > 0 && !verbsHere)) && (
+                    <div className="mt-1.5 flex min-h-[28px] flex-wrap items-center gap-1.5">
+                      {hasDetails && (
+                        <button type="button"
+                          onClick={e => { e.stopPropagation(); toggleCard(rowId); }}
+                          className="-ml-1 flex h-7 items-center gap-0.5 rounded-lg px-1.5 text-[11px] font-bold text-[#007AFF] active:bg-[#0A84FF]/[0.08]">
+                          <ChevronRight size={13} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+                          {open ? 'Less' : `Details (${shape.details.length})`}
+                        </button>
+                      )}
+                      {shape.actions.length > 0 && (
+                        // -my-1.5: a 40px touch "⋯" keeps its full target but
+                        // reaches into the card's padding instead of adding a band.
+                        <span className="-my-1.5 ml-auto flex flex-wrap items-center justify-end gap-1.5" onClick={e => e.stopPropagation()}>
+                          {shape.actions.map(a => <span key={a.key} className="[&>*]:align-middle">{cellValue(a, r)}</span>)}
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
               </Fragment>
