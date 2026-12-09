@@ -196,16 +196,20 @@ function Dashboard({ rows, onOpen }) {
   const d = dashboardOf(rows);
   const dec = d.decisions;
   return (
-    <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+    <div className="space-y-3 sm:space-y-4">
+      {/* A compact strip: three tiles abreast even on a phone, six on a wide screen (owner, 9 Dec 2026: the tiles
+          took a screen each on the iPhone and iPad). The whole tile opens its tab. */}
+      <div className="grid grid-cols-3 gap-1.5 sm:gap-2 xl:grid-cols-6">
         {d.tiles.map(t => (
           <button key={t.key} type="button" onClick={() => onOpen(t.key)}
-            className={`rounded-2xl p-3 text-left ring-1 transition hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(29,29,31,0.10)] ${TILE_TONE[t.key]}`}>
-            <div className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{t.label}</div>
-            <div className="mt-1 text-3xl font-black tabular-nums text-[#1D1D1F]">{t.n}</div>
-            <div className="text-[11px] text-slate-500">{t.n ? `${t.customers} customer${t.customers === 1 ? '' : 's'}` : 'nothing here'}</div>
+            className={`min-w-0 rounded-xl px-2.5 py-2 text-left ring-1 transition hover:-translate-y-0.5 hover:shadow-[0_6px_18px_rgba(29,29,31,0.10)] ${TILE_TONE[t.key]}`}>
+            <div className="flex items-center justify-between gap-1 text-[10px] font-bold uppercase leading-tight tracking-wide text-slate-500">
+              <span className="min-w-0 truncate">{t.label}</span><span className="shrink-0 text-brand-700">→</span>
+            </div>
+            <div className="text-xl font-black leading-tight tabular-nums text-[#1D1D1F] sm:text-2xl">{t.n}</div>
+            <div className="truncate text-[10.5px] text-slate-500">{t.n ? `${t.customers} customer${t.customers === 1 ? '' : 's'}` : 'nothing here'}</div>
             {t.priced > 0 && (
-              <div className="mt-2 text-xs">
+              <div className="mt-1 text-[11px] leading-snug">
                 <div><b>{rupees(t.value, 0)}</b> <span className="text-slate-500">at our price</span></div>
                 <div className={t.profit < 0 ? 'font-bold text-red-700' : 'font-bold text-emerald-700'}>
                   {t.profit < 0 ? '−' : '+'}{rupees(Math.abs(t.profit), 0)}{t.pct != null && ` · ${t.pct < 0 ? '−' : '+'}${Math.abs(t.pct).toFixed(1)}%`}
@@ -213,7 +217,6 @@ function Dashboard({ rows, onOpen }) {
                 </div>
               </div>
             )}
-            <div className="mt-2 text-[11px] font-semibold text-brand-700">Open →</div>
           </button>
         ))}
       </div>
@@ -1039,18 +1042,22 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
 
   return (
     <div>
-      <div className="glass mb-4 flex flex-wrap items-center gap-3 rounded-2xl p-3">
+      {/* One slim band (owner, 9 Dec 2026): mailbox and last fetch on one line, the three buttons in one row of equal
+          thirds on a phone — short labels there, the full ones from sm up. */}
+      <div className="glass mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl p-2 sm:mb-4 sm:gap-3 sm:p-3">
         <MailboxBadge box={desk.in_use} />
-        <div className="min-w-0 flex-1"><JobLine job={lastFetch} cloud={desk.cloud} /></div>
-        <Button variant="secondary" size="sm" onClick={() => setOpen('new')}><Plus size={14} className="mr-1 inline" />Add an enquiry</Button>
-        <Button variant="secondary" size="sm" onClick={() => fetchMail('trial')}
-          title={`Only the mail that came to ${mailboxEmail(desk, 'trial') || 'the trial mailbox'} — read by the Claude on the owner's Mac`}>
-          <Mail size={13} className="mr-1 inline" />Fetch from dua.anik
-        </Button>
-        <Button onClick={() => fetchMail('business')}
-          title={`The company mailbox ${mailboxEmail(desk, 'business') || ''} — ${desk.cloud?.business?.linked ? 'Claude in the cloud reads it at once (the office AVS still reads it at its own hours)' : "read at the office computer's next AVS run; link Claude in the cloud in Settings to read it at once"}`}>
-          <Inbox size={15} className="mr-1.5 inline" />Fetch from mail
-        </Button>
+        <div className="min-w-0 flex-1 basis-32"><JobLine job={lastFetch} cloud={desk.cloud} /></div>
+        <div className="grid w-full grid-cols-3 gap-1.5 sm:flex sm:w-auto sm:gap-3">
+          <Button variant="secondary" size="sm" className="!px-2 sm:!px-3.5" onClick={() => setOpen('new')}><Plus size={14} className="mr-1 inline" /><span className="sm:hidden">Add</span><span className="hidden sm:inline">Add an enquiry</span></Button>
+          <Button variant="secondary" size="sm" className="!px-2 sm:!px-3.5" onClick={() => fetchMail('trial')}
+            title={`Only the mail that came to ${mailboxEmail(desk, 'trial') || 'the trial mailbox'} — read by the Claude on the owner's Mac`}>
+            <Mail size={13} className="mr-1 inline" /><span className="sm:hidden">dua.anik</span><span className="hidden sm:inline">Fetch from dua.anik</span>
+          </Button>
+          <Button size="sm" className="!px-2 sm:!px-4" onClick={() => fetchMail('business')}
+            title={`The company mailbox ${mailboxEmail(desk, 'business') || ''} — ${desk.cloud?.business?.linked ? 'Claude in the cloud reads it at once (the office AVS still reads it at its own hours)' : "read at the office computer's next AVS run; link Claude in the cloud in Settings to read it at once"}`}>
+            <Inbox size={14} className="mr-1 inline" /><span className="sm:hidden">Fetch mail</span><span className="hidden sm:inline">Fetch from mail</span>
+          </Button>
+        </div>
       </div>
       <div className="mb-3 flex flex-wrap items-center gap-3">
         <SubTabs views={views} active={tab} onChange={k => { setTab(k); setSearch(''); }} />

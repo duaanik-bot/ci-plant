@@ -68,6 +68,12 @@ function hiddenColumns(table) {
   return out;
 }
 
+const NAME_LABEL = /name|customer|product|person|employee|staff|worker|party|vendor|supplier|client|buyer|item|description|particular/i;
+function setFlag(el, attr, on) {
+  if (on) { if (!el.hasAttribute(attr)) el.setAttribute(attr, ''); }
+  else if (el.hasAttribute(attr)) el.removeAttribute(attr);
+}
+
 function stamp(table, labels) {
   const hidden = new Set((table.dataset.ciHidden || '').split(',').filter(Boolean).map(Number));
   const bodies = [...table.tBodies, ...(table.tFoot ? [table.tFoot] : [])];
@@ -84,9 +90,20 @@ function stamp(table, labels) {
         if (!title && label && !hidden.has(col) && (td.textContent || '').trim()) title = td;
         col += Math.max(1, td.colSpan || 1);
       }
+      // Up to two cells that NAME the row (customer, product, person …) ride under the
+      // title, so the card says what it is without opening it (owner, 9 Dec 2026).
+      const names = [];
+      col = 0;
       for (const td of tr.cells) {
-        if (td === title) { if (!td.hasAttribute('data-ci-title')) td.setAttribute('data-ci-title', ''); }
-        else if (td.hasAttribute('data-ci-title')) td.removeAttribute('data-ci-title');
+        const label = labels[col] || '';
+        if (td !== title && names.length < 2 && label && !hidden.has(col) && NAME_LABEL.test(label) && (td.textContent || '').trim()) names.push(td);
+        col += Math.max(1, td.colSpan || 1);
+      }
+      const headEnd = names.length ? names[names.length - 1] : title;
+      for (const td of tr.cells) {
+        setFlag(td, 'data-ci-title', td === title);
+        setFlag(td, 'data-ci-name', names.includes(td));
+        setFlag(td, 'data-ci-head-end', td === headEnd);
       }
     }
   }

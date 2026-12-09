@@ -1281,9 +1281,17 @@ const ROW_WINDOW = 60;
 // metrics, a key smelling of status wears the chip, trailing render-only
 // columns are actions. Every page therefore gets a sane card for free, and any
 // page can then say exactly what it means.
+// A card must say WHAT it is without opening it (owner, 9 Dec 2026: "the name of the product or the person is not there,
+// only the number"). When a page leaves the face to the defaults, the first column (usually the number) stays the
+// title and the columns that NAME the row — customer, product, person, vendor, item — take the lines under it,
+// ahead of a date or any other column that happened to come second.
+const NAME_COL = /name|customer|product|person|employee|staff|worker|party|vendor|supplier|client|buyer|item|description|particular|title/i;
+const isNameCol = c => c.align !== 'right' && NAME_COL.test(`${c.key || ''} ${typeof c.label === 'string' ? c.label : ''}`);
+
 function classifyColumns(columns, faceLimit = 4) {
-  const metrics = [], actions = [], details = [], face = [];
+  const metrics = [], actions = [], details = [], face = [], names = [];
   let title = null, subtitle = null, status = null;
+  const explicitSubtitle = columns.some(c => c.card === 'subtitle');
   for (const c of columns) {
     const role = c.card;
     if (role === 'hide') continue;
@@ -1303,14 +1311,20 @@ function classifyColumns(columns, faceLimit = 4) {
     if (key.startsWith('_') || label === '' || /^actions?$/i.test(label)) { actions.push(c); continue; }
     if (!status && /status|stage|state/.test(key.toLowerCase())) { status = c; continue; }
     if (c.align === 'right') { metrics.push(c); continue; }
-    if (!subtitle) { subtitle = c; continue; }
+    if (!explicitSubtitle && isNameCol(c) && names.length < 2) { names.push(c); continue; }
     details.push(c);
   }
+  // No naming column: the first plain column after the title is the subtitle, as before.
+  let subtitle2 = null;
+  if (!subtitle) {
+    if (names.length) { subtitle = names[0]; subtitle2 = names[1] || null; }
+    else { const i = details.findIndex(d => !d.card); if (i >= 0) subtitle = details.splice(i, 1)[0]; }
+  } else if (names.length) details.unshift(...names);
   // A card face holds four figures comfortably; the rest wait behind Details.
   // A page whose card IS the working surface (Planning) raises the limit.
   const faceMetrics = metrics.slice(0, faceLimit);
   const moreMetrics = metrics.slice(faceLimit);
-  return { title, subtitle, status, face, metrics: faceMetrics, actions, details: [...moreMetrics, ...details] };
+  return { title, subtitle, subtitle2, status, face, metrics: faceMetrics, actions, details: [...moreMetrics, ...details] };
 }
 
 const cellValue = (c, r) => (c.render ? c.render(r) : r[c.key] ?? '—');
@@ -1341,7 +1355,7 @@ export function DataTable({
   // How many figures the card face carries before the rest fall behind
   // Details. Four suits a browsing list; a board that IS the working surface
   // (Planning) raises it so the planner never taps to see the basics.
-  faceMetrics = 4,
+  faceMetrics = 6,
   // Full, unmerged columns for the PDF/Excel when the screen shows merged ones.
   exportColumns,
   searchable,
@@ -1633,7 +1647,7 @@ export function DataTable({
             </div>
           </div>
         )}
-        <div className="ci-card-grid grid grid-cols-1 gap-2 p-2.5">
+        <div className="ci-card-grid grid grid-cols-1 gap-1.5 p-2">
           {sorted.length === 0 && (
             <div className="ci-card-span flex flex-col items-center gap-2.5 py-12">
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/70 text-[#B8B8BD] shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_6px_16px_rgba(29,29,31,0.06)] ring-1 ring-white/80">
@@ -1662,7 +1676,7 @@ export function DataTable({
                   // wiring only the table below would leave the plant's tablets
                   // pointed at a row they still have to go find.
                   data-row-id={getRowId(r)}
-                  className={`rounded-2xl border p-3 shadow-[inset_0_1px_0_rgba(255,255,255,.9),0_1px_2px_rgba(29,29,31,.04)] ${gKey ? 'border-violet-200 bg-violet-50/50' : checked ? 'border-[#0A84FF]/30 bg-indigo-50/60' : `border-white/70 bg-white/70 ${cardClass}`} ${rowClass?.(r) || ''}`}
+                  className={`rounded-2xl border px-3 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,.9),0_1px_2px_rgba(29,29,31,.04)] ${gKey ? 'border-violet-200 bg-violet-50/50' : checked ? 'border-[#0A84FF]/30 bg-indigo-50/60' : `border-white/70 bg-white/70 ${cardClass}`} ${rowClass?.(r) || ''}`}
                   onClick={onRowClick ? e => {
                     if (e.target.closest('button, a, input, select, label, [role="button"]')) return;
                     onRowClick(r);
@@ -1676,12 +1690,17 @@ export function DataTable({
                         onChange={e => onToggleRow?.(r, e.target.checked)} />
                     )}
                     <div className="min-w-0 flex-1">
-                      <div className="break-words text-[15px] font-bold leading-snug text-[#1D1D1F]">
+                      <div className="break-words text-[14px] font-bold leading-snug text-[#1D1D1F]">
                         {shape.title ? cellValue(shape.title, r) : '—'}
                       </div>
                       {shape.subtitle && (
-                        <div className="mt-0.5 break-words text-[13px] leading-snug text-[#6E6E73]">
+                        <div className={`break-words leading-snug ${shape.subtitle2 ? 'text-[13px] font-semibold text-[#1D1D1F]' : 'mt-0.5 text-[13px] text-[#6E6E73]'}`}>
                           {cellValue(shape.subtitle, r)}
+                        </div>
+                      )}
+                      {shape.subtitle2 && (
+                        <div className="break-words text-[12px] leading-snug text-[#3A3A3C]">
+                          {cellValue(shape.subtitle2, r)}
                         </div>
                       )}
                     </div>
@@ -1699,7 +1718,7 @@ export function DataTable({
                       keeps the verbs hard right whether or not a chip is
                       present, so a card with actions alone reads as it did. */}
                   {(shape.face.length > 0 || shape.actions.length > 0) && (
-                    <div className="mt-2 flex flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5" onClick={e => e.stopPropagation()}>
                       {shape.face.map(f => <span key={f.key} className="min-w-0 [&>*]:align-middle">{cellValue(f, r)}</span>)}
                       {shape.actions.length > 0 && (
                         <span className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
@@ -1716,10 +1735,10 @@ export function DataTable({
                       .map(m => [m, cellValue(m, r)])
                       .filter(([, v]) => !(v == null || v === '' || v === '—'));
                     return live.length > 0 && (
-                      <div className="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5">
+                      <div className="mt-1.5 grid grid-cols-[repeat(auto-fill,minmax(88px,1fr))] gap-x-3 gap-y-1">
                         {live.map(([m, v]) => (
                           <div key={m.key} className="min-w-0">
-                            <div className="text-[10px] font-bold uppercase tracking-wide text-[#86868B]">{m.label}</div>
+                            <div className="text-[9.5px] font-bold uppercase leading-tight tracking-wide text-[#86868B]">{m.label}</div>
                             {/* Wraps, never truncates. A clipped value on a card
                                 is information LOST — there is no hover title on
                                 a touch screen to recover it, and a board grade
@@ -1733,7 +1752,7 @@ export function DataTable({
                     );
                   })()}
                   {open && hasDetails && (
-                    <div className="mt-2.5 space-y-1.5 border-t border-[#1D1D1F]/[0.06] pt-2.5">
+                    <div className="mt-2 space-y-1 border-t border-[#1D1D1F]/[0.06] pt-2">
                       {shape.details.map(d => (
                         <div key={d.key} className="flex items-baseline justify-between gap-3">
                           <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-[#86868B]">{d.label}</span>
@@ -1745,7 +1764,7 @@ export function DataTable({
                   {hasDetails && (
                     <button type="button"
                       onClick={e => { e.stopPropagation(); toggleCard(rowId); }}
-                      className="mt-2 flex h-8 w-full items-center justify-center gap-1 rounded-xl text-[11px] font-bold text-[#007AFF] active:bg-[#0A84FF]/[0.08]">
+                      className="mt-1 flex h-7 w-full items-center justify-center gap-1 rounded-xl text-[11px] font-bold text-[#007AFF] active:bg-[#0A84FF]/[0.08]">
                       <ChevronRight size={13} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
                       {open ? 'Less' : `Details (${shape.details.length})`}
                     </button>
