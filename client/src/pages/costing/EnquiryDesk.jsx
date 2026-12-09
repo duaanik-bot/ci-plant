@@ -1031,7 +1031,7 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
       <div>
         <UndoBar last={last} onUndo={undo} onClose={() => setLast(null)} />
         <DeskCosting boot={boot} customers={customers} work={work} statuses={desk.statuses} reloadSignal={seen}
-          onClose={() => { setWork(null); reload(); }} onMoved={costingMoved} onEditEnquiry={id => setOpen(id)} />
+          onClose={() => { setWork(null); reload(); }} onMoved={costingMoved} onEditEnquiry={id => setOpen(id)} canUndo={!!mgmt} />
         {detail}
       </div>
     );

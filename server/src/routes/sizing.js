@@ -77,7 +77,7 @@ async function entryFor(size, style, lay, u) {
     return row.id;
   }
   const dup = await one(`SELECT id FROM costing_sizes WHERE size_key = $1 AND COALESCE(style, '') = COALESCE($2, '')
-                            AND COALESCE(sheet_l, 0) = COALESCE($3, 0) AND COALESCE(sheet_w, 0) = COALESCE($4, 0) AND COALESCE(ups, 0) = COALESCE($5, 0)`,
+                            AND COALESCE(sheet_l, 0) = COALESCE($3::numeric, 0) AND COALESCE(sheet_w, 0) = COALESCE($4::numeric, 0) AND COALESCE(ups, 0) = COALESCE($5::numeric, 0)`,
   [size.key, style, lay.sheet_short, lay.sheet_long, lay.ups]);
   await q('UPDATE costing_sizes SET active = true, updated_at = now(), updated_by = $2 WHERE id = $1 AND NOT active', [dup.id, u.id]);
   return dup.id;

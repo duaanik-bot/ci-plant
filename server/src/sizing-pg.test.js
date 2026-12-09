@@ -153,6 +153,17 @@ describe('Size proposals and KLDs — through the real app', { skip: ENABLED ? f
     assert.equal(bad.status, 400);
   });
 
+  // Live, 9 Dec 2026: a redraw on a 15.75 in sheet failed with 'invalid input syntax for type integer: "15.75"'.
+  test('a redraw on a sheet with a fraction of an inch finds its entry and is the next revision', async () => {
+    const body = { size_text: '90 x 50 x 40', style: 'LOCK', reading: 'lock', option: { sheet: { long: 20.5, short: 15.75 }, ups: 6, m: 2, n: 3, acrossOn: 'short' } };
+    const a = await call('clerk', 'PUT', '/costing/sizing/kld', body);
+    assert.equal(a.status, 200, JSON.stringify(a.body));
+    const b = await call('clerk', 'PUT', '/costing/sizing/kld', body);
+    assert.equal(b.status, 200, JSON.stringify(b.body));
+    assert.equal(b.body.size_id, a.body.size_id);
+    assert.equal(b.body.kld.rev, a.body.kld.rev + 1);
+  });
+
   test('the KLD comes as a PDF to Costing logins only', async () => {
     const pdf = await call('clerk', 'GET', `/costing/sizes/${sizeId}/kld.pdf`);
     assert.equal(pdf.status, 200);

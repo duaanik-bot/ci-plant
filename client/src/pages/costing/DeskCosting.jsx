@@ -7,9 +7,9 @@
 // an earlier costing of the same size or product (copied — the earlier one is not changed). Saving links the
 // costing and moves the enquiry on (Costing, then Final price once complete); the desk's bar offers to undo it.
 import { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Copy, ExternalLink, FilePlus2, Mail, Paperclip, PencilLine, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Copy, ExternalLink, FilePlus2, Mail, Paperclip, PencilLine, Search, Undo2 } from 'lucide-react';
 import { api } from '../../api.js';
-import { Button, DataTable, Input, Modal } from '../../components/ui.jsx';
+import { Button, DataTable, Input, Modal, useToast } from '../../components/ui.jsx';
 import { styleLabel } from '../../lib/costing.js';
 import { STAGE_TONE, dateText, quantitiesText, rupees, startsFresh, whereText } from '../../lib/enquiryUi.js';
 import SingleCosting from './SingleCosting.jsx';
@@ -20,12 +20,12 @@ import { BatchEditor } from './BulkCosting.jsx';
 // fresh (startsFresh, final review C1): it holds the Rates defaults no rule could replace, and saving hides it.
 const defaultHow = (e, n = 0) => (e?.costing_live && e?.costing_id && !startsFresh(e) ? { kind: 'linked', costingId: e.costing_id, n } : { kind: 'fresh', n });
 
-export default function DeskCosting({ boot, customers, work, statuses, onClose, onMoved, onEditEnquiry, reloadSignal = 0 }) {
+export default function DeskCosting({ boot, customers, work, statuses, onClose, onMoved, onEditEnquiry, reloadSignal = 0, canUndo = false }) {
   if (work.mode === 'together') {
     return <Together boot={boot} customers={customers} work={work} onClose={onClose} onMoved={onMoved} />;
   }
   return <OneByOne boot={boot} customers={customers} work={work} statuses={statuses} onClose={onClose} onMoved={onMoved}
-    onEditEnquiry={onEditEnquiry} reloadSignal={reloadSignal} />;
+    onEditEnquiry={onEditEnquiry} reloadSignal={reloadSignal} canUndo={canUndo} />;
 }
 
 function Together({ boot, customers, work, onClose, onMoved }) {
@@ -43,7 +43,7 @@ function Together({ boot, customers, work, onClose, onMoved }) {
   );
 }
 
-function OneByOne({ boot, customers, work, statuses, onClose, onMoved, onEditEnquiry, reloadSignal }) {
+function OneByOne({ boot, customers, work, statuses, onClose, onMoved, onEditEnquiry, reloadSignal, canUndo }) {
   const [at, setAt] = useState(work.at || 0);
   const [e, setE] = useState(null);
   const [how, setHow] = useState({ kind: 'fresh', n: 0 });
@@ -126,7 +126,7 @@ function OneByOne({ boot, customers, work, statuses, onClose, onMoved, onEditEnq
           <Button size="sm" variant="secondary" onClick={() => setPicking(true)}><Copy size={13} className="mr-1 inline" />Start from an earlier costing</Button>
         </div>
       </div>
-      <StageNote e={e} />
+      <StageNote e={e} canUndo={canUndo} onChanged={() => load().then(keep).catch(() => {})} />
 
       <SingleCosting key={`${e.id}|${how.kind}|${how.costingId || ''}|${how.n}`} embedded boot={boot} customers={customers}
         enquiry={e} {...formProps} saveNext={saveNext} onSaved={saved} />
@@ -207,15 +207,50 @@ function CostingLine({ e, how }) {
     : <span><b>No costing yet</b> — the form starts from what the customer asked; the costing's own auto-fill does the rest.</span>;
 }
 
-function StageNote({ e }) {
+// The stage, and — where a finalised item can be taken back from here (owner, 9 Dec 2026: "I am not able to unfinalise
+// this product") — the button that does it, so the person need not go looking for it on another tab.
+function StageNote({ e, canUndo, onChanged }) {
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setAsking(false); }, [e.id, e.stage]);
   const text = e.costing_hidden ? `Its costing ${e.costing_no} is hidden in Saved costings, so the enquiry waits in Costing — cost it again, or show that costing again.`
     : e.stage === 'price_pending' ? 'Final prices are saved for this enquiry. If this costing changes, they are marked "costing changed" in Final price.'
-      : e.stage === 'quote_ready' ? 'Its prices are finalised. A change here is kept on the costing but does not reach the quotation — send the enquiry back to Final price first.'
+      : e.stage === 'quote_ready' ? 'Its prices are finalised. A change here is kept on the costing but does not reach the quotation — send it back to Final price first.'
         : e.stage === 'sent' ? 'Its quotation is sent. A change here is kept on the costing only.'
           : e.stage === 'dropped' ? 'This enquiry is dropped — bring it back first, or saving does not move it.'
-            : e.stage === 'ordered' ? 'This order is finalised. A change here is kept on the costing; the order keeps the rate and cost it was finalised at. To finalise it again on the amended costing, Undo the order on Orders, then Order finalised.' : null;
+            : e.stage === 'ordered' ? `This order${e.order_no ? ` (${e.order_no})` : ''} is finalised. A change here is kept on the costing; the order keeps the rate and cost it was finalised at. To finalise it again on the amended costing, undo the order, then Order finalised.` : null;
   if (!text) return null;
-  return <div className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">{text}</div>;
+  const run = async () => {
+    setBusy(true);
+    try {
+      if (e.stage === 'ordered') {
+        const r = await api.post(`/costing/enquiry-orders/${e.order_id}/undo`, {});
+        toast.success(`${r.order_no} undone — ${r.back.length} item${r.back.length === 1 ? '' : 's'} back on the desk${r.mailed ? `. The order sheet already sent to ${r.mailed.to} is not called back: tell the team.` : ''}`);
+      } else {
+        const r = await api.post('/costing/enquiries/reopen', { ids: [e.id] });
+        if (r?.skipped?.length) toast.info(`Not moved: ${r.skipped.map(s => `${s.enquiry_no} ${s.why}`).join('; ')}`);
+        else toast.success(`${e.enquiry_no} is back in Final price.`);
+      }
+      onChanged?.();
+    } catch { /* the error is already shown */ } finally { setBusy(false); setAsking(false); }
+  };
+  const can = (e.stage === 'ordered' && canUndo && e.order_id) || (e.stage === 'quote_ready' && !(e.quotation_id && e.quotation_status !== 'cancelled'));
+  const label = e.stage === 'ordered' ? 'Undo order' : 'Back to Final price';
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">
+      <span className="min-w-0 flex-1">{asking && e.stage === 'ordered'
+        ? <>Undo {e.order_no || 'the order'}? Every item on it goes back to where it was finalised from, with its costing, prices and quotation, so you can amend and finalise again.{e.order_mail_status === 'sent' && ' The order sheet already went to the team: tell them it is undone.'}</>
+        : text}
+        {e.stage === 'quote_ready' && e.quotation_id && e.quotation_status !== 'cancelled' && ` It is on quotation ${e.quotation_no}: cancel that quotation first.`}
+        {e.stage === 'ordered' && !canUndo && ' Only Management can undo an order.'}</span>
+      {can && (asking && e.stage === 'ordered' ? <>
+        <Button size="sm" variant="secondary" onClick={() => setAsking(false)}>Keep it</Button>
+        <Button size="sm" variant="danger" disabled={busy} onClick={run}><Undo2 size={13} className="mr-1 inline" />{busy ? 'Undoing…' : 'Yes — undo the order'}</Button>
+      </> : <Button size="sm" variant="secondary" disabled={busy} onClick={() => (e.stage === 'ordered' ? setAsking(true) : run())}>
+        <Undo2 size={13} className="mr-1 inline" />{busy ? 'Moving…' : label}</Button>)}
+    </div>
+  );
 }
 
 // Earlier costings to start from: the same size first (the search starts at the enquiry's size), any product.
