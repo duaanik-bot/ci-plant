@@ -28,3 +28,13 @@ test('a reverse tuck KLD draws too, and a KLD with no layout leaves out page two
   const doc = await PDFDocument.load(bytes);
   assert.equal(doc.getPageCount(), 1);
 });
+
+// Owner, 9 Dec 2026: "send both the one single layout as well as the whole output" — each on its own.
+test('part: the one carton alone, the whole output alone, both by default', async () => {
+  const pages = async part => (await PDFDocument.load(await kldPdf({ kld: KLD, title: 'T', ...(part ? { part } : {}) }))).getPageCount();
+  assert.equal(await pages(), 2);
+  assert.equal(await pages('single'), 1);
+  assert.equal(await pages('output'), 1);
+  const out = await PDFDocument.load(await kldPdf({ kld: KLD, part: 'output' }));
+  assert.deepEqual(Object.values(out.getPage(0).getSize()).map(Math.round), [Math.round(297 * PT), Math.round(210 * PT)], 'the whole output is the A4 landscape sheet page');
+});

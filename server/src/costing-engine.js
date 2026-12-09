@@ -246,13 +246,18 @@ export function runWastage(runSheets) {
 // fixed (the plant's practice: a median 300 sheets whatever the run) unless the costing follows the
 // run (wastage_by_run = 1), when each break takes its own run's wastage. Sheets to coat, when given,
 // scale with the sheets. Each answer is computeCosting's own, so a break can never disagree with a costing.
+// The costing's inputs moved to another quantity, as a break is worked out: the run's wastage, the sheets to coat.
+export function inputsAt(input = {}, qty, formula = CURRENT_FORMULA, base = computeCosting(input, formula)) {
+  const inp = { ...input, qty };
+  if (num(input.wastage_by_run) === 1 && num(input.ups) > 0) inp.wastage = runWastage(Math.ceil(qty / num(input.ups)));
+  if (base.ok && num(input.coat_sheets) > 0) inp.coat_sheets = num(input.coat_sheets) * (qty / num(input.ups) + z(inp.wastage)) / base.sheets;
+  return inp;
+}
+
 export function quantityBreaks(input = {}, quantities = [], formula = CURRENT_FORMULA) {
   const base = computeCosting(input, formula);
   return [...new Set(quantities.map(num).filter(q => q > 0))].sort((a, b) => a - b).map(qty => {
-    const inp = { ...input, qty };
-    if (num(input.wastage_by_run) === 1 && num(input.ups) > 0) inp.wastage = runWastage(Math.ceil(qty / num(input.ups)));
-    if (base.ok && num(input.coat_sheets) > 0) inp.coat_sheets = num(input.coat_sheets) * (qty / num(input.ups) + z(inp.wastage)) / base.sheets;
-    const r = computeCosting(inp, formula);
+    const r = computeCosting(inputsAt(input, qty, formula, base), formula);
     return r.ok
       ? { qty, ok: true, sheets: r.sheets, cost_per_unit: r.cost_per_unit, quote_per_unit: r.quote_per_unit, cost_value: r.cost_value,
           quote_value: r.quote_value, setup: r.split.fixed, running_per_unit: r.split.running_per_unit, setup_per_unit: r.split.setup_per_unit }

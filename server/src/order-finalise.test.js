@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { quantityBreaks } from './costing-engine.js';
-import { orderLine, orderTotals, orderMail, newDieFromInputs, NEW_DIE_PROCESS } from './order-finalise.js';
+import { orderLine, orderTotals, orderMail, newDieFromInputs, NEW_DIE_PROCESS, lossNote, cleanNote, undoStatus } from './order-finalise.js';
 
 // Order finalised (owner, 12 Nov 2026): the lines of an order the customer agreed, the loss where it was booked below
 // cost, and the order sheet for the team. Invented figures and names, not a customer's.
@@ -98,4 +98,43 @@ test('the mail to the team is one table of what the team needs, and never shows 
   // escaped: a product name cannot break the table
   const evil = orderMail({ order_no: 'CI-OF-0002', customer: 'A <b>', lines: [{ ...line, product: '<script>x</script>' }], by: 'T', at: '2026-11-13T07:00:00Z' });
   assert.ok(!evil.html.includes('<script>') && evil.html.includes('&lt;script&gt;'));
+});
+
+// Owner, 9 Dec 2026: "when I am finalising order at a lower rate, along with the number … your analysis of loss, in which
+// areas we have to compromise, it should not be more than 2 lines, I should also be able to change the key lines".
+test('the loss note: two lines — the loss, then the heads that would have to give', () => {
+  const cost = at(10000).cost_per_unit;
+  const note = lossNote(COSTING, 10000, 1.9);
+  const [one, two, three] = note.split('\n');
+  assert.equal(three, undefined, 'never more than two lines');
+  assert.match(one, /^Booked at ₹1\.90: ₹0\.08\d a carton \(4%\) under our cost of ₹1\.98\d, ₹8\d\d lost on 10,000 cartons\.$/);
+  assert.match(two, /^To recover it: board at ₹\d+\.\d\d a kg instead of ₹98\.77 \(board is \d+% of cost\)/);
+  assert.ok(cost > 1.9);
+  // a rate under the costed quote but over our cost: only the margin is given up
+  assert.match(lossNote(COSTING, 10000, cost + 0.02), /No loss: only the margin is given up/);
+  // at or over the costed quote: nothing to say
+  assert.equal(lossNote(COSTING, 10000, at(10000).quote_per_unit), null);
+  assert.equal(lossNote(null, 10000, 1), null);
+});
+
+test('the loss note is the person\'s when they rewrite it — kept to two lines; the order sheet never carries it', () => {
+  const auto = orderLine(ENQ, { inputs: COSTING, edits: { qty: 10000, rate: 1.5 } });
+  assert.match(auto.loss_note, /lost on 10,000 cartons/);
+  const mine = orderLine(ENQ, { inputs: COSTING, edits: { qty: 10000, rate: 1.5, note: 'Strategic: first order with them.\nBoard from stock.\nthird line dropped' } });
+  assert.equal(mine.loss_note, 'Strategic: first order with them.\nBoard from stock.');
+  assert.equal(mine.loss_note_by, 'person');
+  assert.equal(cleanNote('  \n a \n\n b \n c'), 'a\nb');
+  const mail = orderMail({ order_no: 'CI-OF-0001', customer: 'Example Pharma', lines: [mine], by: 'Test', at: '2026-12-09T10:00:00Z' });
+  assert.ok(!mail.text.includes('Strategic') && !mail.html.includes('Strategic'), 'cost talk stays in CI Plant');
+});
+
+// Owner, 9 Dec 2026: "after order is finalised, give rights to undo it".
+test('undo: an item goes back to the stage it was finalised from, else what the row says', () => {
+  assert.equal(undoStatus({}, 'countered'), 'countered');
+  assert.equal(undoStatus({}, 'ordered'), 'costing', 'never back to ordered');
+  assert.equal(undoStatus({ counter: [{ qty: 1, theirs: 1 }] }), 'countered');
+  assert.equal(undoStatus({ quotation_id: 4 }, null, 'sent'), 'sent');
+  assert.equal(undoStatus({ quotation_id: 4 }, null, 'ready'), 'quote_ready');
+  assert.equal(undoStatus({ quotation_id: 4, final_prices: [{ qty: 1 }] }, null, 'cancelled'), 'price_pending');
+  assert.equal(undoStatus({}), 'costing');
 });

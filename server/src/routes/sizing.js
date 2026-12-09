@@ -131,7 +131,9 @@ r.put('/costing/sizing/kld', guard, async (req, res, next) => {
 const entryWithKld = id => one(`SELECT id, size_key, style, sheet_l::float8 AS sheet_l, sheet_w::float8 AS sheet_w, ups::float8 AS ups, kld
                                    FROM costing_sizes WHERE id = $1`, [intId(id)]);
 const titleOf = row => `${String(row.size_key).replace(/x/g, ' × ')} mm${STYLE_WORDS[row.style] ? ` · ${STYLE_WORDS[row.style]}` : ''}`;
-const fileOf = row => `KLD ${row.size_key} ${row.style || ''} rev ${row.kld?.rev || 1}.pdf`.replace(/\s+/g, ' ');
+const fileOf = (row, part = 'both') => `KLD ${row.size_key} ${row.style || ''}${part === 'output' ? ' whole output' : part === 'single' ? ' one up' : ''} rev ${row.kld?.rev || 1}.pdf`.replace(/\s+/g, ' ');
+// ?part=single (the one carton) · output (the whole output: every up on the print sheet) · both (the default)
+const partOf = x => (['single', 'output'].includes(x) ? x : 'both');
 
 r.get('/costing/sizes/:id/kld', guard, async (req, res, next) => {
   try {
@@ -145,9 +147,11 @@ r.get('/costing/sizes/:id/kld.pdf', guard, async (req, res, next) => {
   try {
     const row = await entryWithKld(req.params.id);
     if (!row?.kld) throw fail(404, 'No KLD has been drawn for this size yet.');
-    const bytes = await kldPdf({ kld: row.kld, title: titleOf(row) });
+    const part = partOf(req.query.part);
+    if (part === 'output' && !(row.kld.layout?.m > 0)) throw fail(409, 'This KLD has no output layout — Redraw it to draw the whole output.');
+    const bytes = await kldPdf({ kld: row.kld, title: titleOf(row), part });
     res.setHeader('content-type', 'application/pdf');
-    res.setHeader('content-disposition', `inline; filename="${fileOf(row).replace(/"/g, '')}"`);
+    res.setHeader('content-disposition', `inline; filename="${fileOf(row, part).replace(/"/g, '')}"`);
     res.send(Buffer.from(bytes));
   } catch (e) { next(e); }
 });

@@ -7,14 +7,15 @@
 //               or loss, output sheet, ups, board, art, New die and KLD. Finalise order (Management) keeps the order and
 //               sends the order sheet to the company mailbox — rates only; cost and loss stay in CI Plant.
 //   OrdersList  the desk's Orders tab: every finalised order, its value, the loss booked, and its order sheet (Send again).
-import { useEffect, useState } from 'react';
-import { Mail, PackageCheck, RotateCcw } from 'lucide-react';
+import { Fragment, useEffect, useState } from 'react';
+import { Mail, PackageCheck, RotateCcw, Undo2 } from 'lucide-react';
 import { api } from '../../api.js';
 import { confirmSaid, draftOrderConfirmation } from '../../lib/orderConfirm.js';
 import { Button, Checkbox, DataTable, Input, Modal, useToast } from '../../components/ui.jsx';
 import { dateText, qtyText, rupees } from '../../lib/enquiryUi.js';
 import { shownLine, shownTotals } from '../../lib/orderUi.js';
 
+const num = v => (v == null || v === '' ? null : Number(v));
 const tone = v => (v == null ? 'text-slate-500' : v < 0 ? 'text-red-700' : 'text-emerald-700');
 const pctSigned = v => (v == null ? '' : `${v < 0 ? '−' : '+'}${Math.abs(v).toFixed(1)}%`);
 const signed = (v, dp = 2) => (v == null ? '—' : `${v < 0 ? '−' : '+'}${rupees(Math.abs(v), dp)}`);
@@ -27,6 +28,26 @@ function Tile({ label, value, sub, cls = '' }) {
       <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{label}</div>
       <div className={`text-lg font-bold tabular-nums ${cls}`}>{value}</div>
       {sub && <div className="text-[11px] text-slate-500">{sub}</div>}
+    </div>
+  );
+}
+
+// Where the loss sits (owner, 9 Dec 2026: "along with the number … your analysis of loss, in which areas we have to
+// compromise … not more than 2 lines, I should also be able to change the key lines"): CI Plant's two lines, which the
+// person may rewrite; kept with the order line, never mailed.
+function LossNote({ auto, value, onChange, loss = true }) {
+  const typed = typeof value === 'string';
+  const text = typed ? value : (auto || '');
+  const lines = text.split('\n');
+  return (
+    <div className="rounded-lg bg-white/70 px-2 py-1.5 ring-1 ring-slate-200">
+      <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-wide text-slate-500">
+        {loss ? 'Where the loss sits' : 'Margin given up'} <span className="font-normal normal-case">— two lines at most, yours to change; kept with the order, never mailed</span>
+        {typed && auto && <button type="button" className="ml-auto font-bold normal-case text-brand-600 hover:underline" onClick={() => onChange(undefined)}>Use CI Plant's again</button>}
+      </div>
+      <textarea rows={2} value={text} aria-label="Where the loss sits"
+        onChange={e => onChange(e.target.value.split('\n').slice(0, 2).join('\n').slice(0, 400))}
+        className={`w-full resize-none rounded-md border border-slate-200 bg-white px-2 py-1 text-xs leading-snug ${lines.length > 2 ? 'ring-2 ring-red-300' : ''}`} />
     </div>
   );
 }
@@ -52,14 +73,15 @@ export default function OrderPanel({ ids, onClose, onDone }) {
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const edit = (id, k, v) => setEdits(cur => ({ ...cur, [id]: { ...cur[id], [k]: v } }));
-  // A new quantity is costed again on the server: the cost a carton moves with the quantity.
+  // A new quantity is costed again on the server: the cost a carton moves with the quantity, and the loss note (where
+  // the loss sits) is worked out again for the quantity and rate now typed.
   const recost = async (id) => {
-    const qty = edits[id]?.qty;
-    if (qty === undefined) return;
+    const ed = edits[id] || {};
+    if (ed.qty === undefined && ed.rate === undefined) return;
     try {
-      const d = await api.post('/costing/enquiries/order-preview', { ids: [id], items: [{ id, qty }] });
+      const d = await api.post('/costing/enquiries/order-preview', { ids: [id], items: [{ id, qty: ed.qty, rate: ed.rate }] });
       const l = d.lines?.[0];
-      if (l && !l.error) setData(cur => ({ ...cur, lines: cur.lines.map(x => (x.enquiry_id === id ? { ...x, cost: l.cost } : x)) }));
+      if (l && !l.error) setData(cur => ({ ...cur, lines: cur.lines.map(x => (x.enquiry_id === id ? { ...x, cost: l.cost, loss_note: l.loss_note } : x)) }));
     } catch { /* the error is already shown */ }
   };
 
@@ -73,7 +95,8 @@ export default function OrderPanel({ ids, onClose, onDone }) {
     setBusy(true);
     try {
       const r = await api.post('/costing/enquiries/order', {
-        items: lines.map(l => ({ id: l.enquiry_id, qty: l.qty, rate: l.rate, new_die: l.new_die, so_auto: !!edits[l.enquiry_id]?.so_auto })), mail,
+        items: lines.map(l => ({ id: l.enquiry_id, qty: l.qty, rate: l.rate, new_die: l.new_die, so_auto: !!edits[l.enquiry_id]?.so_auto,
+          ...(typeof edits[l.enquiry_id]?.note === 'string' ? { note: edits[l.enquiry_id].note } : {}) })), mail,
       });
       const tail = r.mail?.status === 'sent' ? ` — the order sheet went to ${r.mail.to}`
         : r.mail?.status === 'failed' ? ` — the order sheet was NOT sent (${r.mail.error}). Send again from the Orders tab.` : '';
@@ -142,7 +165,8 @@ export default function OrderPanel({ ids, onClose, onDone }) {
               </thead>
               <tbody>
                 {lines.map(l => (
-                  <tr key={l.enquiry_id} className="border-t border-slate-100 align-top">
+                  <Fragment key={l.enquiry_id}>
+                  <tr className="border-t border-slate-100 align-top">
                     <td className="px-2 py-2">
                       <div className="font-semibold text-[#1D1D1F]">{l.product}</div>
                       <div className="text-[11px] text-slate-500">{[l.enquiry_no, l.size && `${l.size} mm`, l.style, l.quotation_no].filter(Boolean).join(' · ')}</div>
@@ -153,7 +177,7 @@ export default function OrderPanel({ ids, onClose, onDone }) {
                     </td>
                     <td className="px-2 py-2">
                       <Input className={`!h-8 w-24 text-right ${l.bad === 'rate' ? 'ring-2 ring-red-300' : ''}`} inputMode="decimal"
-                        value={edits[l.enquiry_id]?.rate ?? String(l.rate ?? '')} onChange={e => edit(l.enquiry_id, 'rate', e.target.value)} />
+                        value={edits[l.enquiry_id]?.rate ?? String(l.rate ?? '')} onChange={e => edit(l.enquiry_id, 'rate', e.target.value)} onBlur={() => recost(l.enquiry_id)} />
                       <div className="mt-1 flex flex-wrap gap-1">
                         {l.final != null && l.final !== l.quoted && <button type="button" className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-bold text-brand-700 hover:bg-brand-100" onClick={() => edit(l.enquiry_id, 'rate', String(l.final))}>Our final {rupees(l.final)}</button>}
                         {l.quoted != null && <button type="button" className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-200" onClick={() => edit(l.enquiry_id, 'rate', String(l.quoted))}>Quoted {rupees(l.quoted)}</button>}
@@ -172,8 +196,16 @@ export default function OrderPanel({ ids, onClose, onDone }) {
                     <td className="px-2 py-2">{boardText(l)}</td>
                     <td className="max-w-[220px] px-2 py-2 text-slate-600">{l.art || '—'}</td>
                     <td className="px-2 py-2"><Checkbox checked={!!l.new_die} onChange={e => edit(l.enquiry_id, 'new_die', e.target.checked)} label={l.new_die ? <b className="text-red-700">New die</b> : 'Existing'} /></td>
-                    <td className="px-2 py-2 text-[11px]">{l.kld ? <span className="font-semibold text-emerald-700">rev {l.kld.rev} — goes with the mail</span> : <span className="text-slate-500">not drawn</span>}</td>
+                    <td className="px-2 py-2 text-[11px]">{l.kld ? <span className="font-semibold text-emerald-700">rev {l.kld.rev} — one carton + whole output go with the mail</span> : <span className="text-slate-500">not drawn</span>}</td>
                   </tr>
+                  {(l.loss_note || typeof edits[l.enquiry_id]?.note === 'string') && (
+                    <tr className={l.margin_total < 0 ? 'bg-red-50/60' : 'bg-amber-50/60'}>
+                      <td colSpan={11} className="px-2 pb-2 pt-0">
+                        <LossNote auto={l.loss_note} value={edits[l.enquiry_id]?.note} onChange={v => edit(l.enquiry_id, 'note', v)} loss={!(l.margin_total >= 0)} />
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -186,9 +218,38 @@ export default function OrderPanel({ ids, onClose, onDone }) {
 }
 
 // One finalised order, line by line, with what each line makes or loses.
-function OrderView({ order, onClose }) {
+// Undo (owner, 9 Dec 2026: "after order is finalised, give rights to undo it"): Management, asked once.
+function OrderView({ order, onClose, canUndo, onUndone }) {
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setAsking(false); }, [order?.id]);
+  const undo = async () => {
+    setBusy(true);
+    try {
+      const r = await api.post(`/costing/enquiry-orders/${order.id}/undo`, {});
+      toast.success(`${r.order_no} undone — ${r.back.length} item${r.back.length === 1 ? '' : 's'} back on the desk${r.mailed ? `. The order sheet already sent to ${r.mailed.to} is not called back: tell the team.` : ''}`);
+      onUndone?.(r);
+    } catch { /* the error is already shown */ } finally { setBusy(false); setAsking(false); }
+  };
+  const footer = order && canUndo ? (
+    <div className="flex w-full flex-wrap items-center gap-2">
+      {asking ? <>
+        <span className="min-w-0 flex-1 text-xs text-red-900">
+          <b>Undo {order.order_no}?</b> Its {order.lines.length} item{order.lines.length === 1 ? '' : 's'} go back to where they were finalised from — costing, prices and
+          quotation as they were — so you can amend and finalise again. The order leaves this list (kept in the history).
+          {order.mail_status === 'sent' && <b> The order sheet already went to {order.mail_to}: tell the team it is undone.</b>}
+        </span>
+        <Button variant="secondary" onClick={() => setAsking(false)}>Keep it</Button>
+        <Button variant="danger" disabled={busy} onClick={undo}><Undo2 size={14} className="mr-1 inline" />{busy ? 'Undoing…' : 'Yes — undo the order'}</Button>
+      </> : <>
+        <span className="min-w-0 flex-1 text-xs text-slate-500">To check or amend a costing, open the item from <b>Finalised</b> and press <b>Open costing</b>.</span>
+        <Button variant="secondary" onClick={() => setAsking(true)}><Undo2 size={14} className="mr-1 inline" />Undo order</Button>
+      </>}
+    </div>
+  ) : null;
   return (
-    <Modal open={!!order} onClose={onClose} size="xl" title={order ? `${order.order_no} — ${order.customer_name || ''}` : ''}>
+    <Modal open={!!order} onClose={onClose} size="xl" footer={footer} title={order ? `${order.order_no} — ${order.customer_name || ''}` : ''}>
       {order && (
         <div className="space-y-3 text-xs">
           <div className="text-slate-500">Finalised {dateText(order.created_at)} by {order.created_by_name}{order.quotation_no ? ` · quotation ${order.quotation_no}` : ''}
@@ -200,7 +261,8 @@ function OrderView({ order, onClose }) {
               </thead>
               <tbody>
                 {order.lines.map(l => (
-                  <tr key={l.enquiry_id} className="border-t border-slate-100 align-top">
+                  <Fragment key={l.enquiry_id}>
+                  <tr className="border-t border-slate-100 align-top">
                     <td className="px-2 py-2"><div className="font-semibold">{l.product}</div><div className="text-[11px] text-slate-500">{[l.enquiry_no, l.size && `${l.size} mm`].filter(Boolean).join(' · ')}</div></td>
                     <td className="px-2 py-2 tabular-nums">{qtyText(l.qty)}</td>
                     <td className="px-2 py-2 tabular-nums">{rupees(l.rate)}</td>
@@ -213,6 +275,14 @@ function OrderView({ order, onClose }) {
                     <td className="px-2 py-2">{l.new_die ? <b className="text-red-700">New die</b> : 'Existing'}</td>
                     <td className="px-2 py-2">{l.kld ? `rev ${l.kld.rev}` : '—'}</td>
                   </tr>
+                  {l.loss_note && (
+                    <tr className={num(l.margin_total) < 0 ? 'bg-red-50/60' : 'bg-amber-50/60'}>
+                      <td colSpan={10} className="whitespace-pre-line px-2 pb-2 pt-0 text-[11px] text-slate-700">
+                        <b className="mr-1 text-[10px] uppercase tracking-wide text-slate-500">{num(l.margin_total) < 0 ? 'Where the loss sits' : 'Margin given up'}</b>{l.loss_note}
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -226,7 +296,7 @@ function OrderView({ order, onClose }) {
 const MAIL_TONE = { sent: 'bg-emerald-100 text-emerald-800', failed: 'bg-red-100 text-red-800', none: 'bg-slate-100 text-slate-600' };
 const MAIL_LABEL = { sent: 'Sent to the team', failed: 'Not sent', none: 'Not sent' };
 
-export function OrdersList({ canSend, signal }) {
+export function OrdersList({ canSend, signal, onChanged }) {
   const toast = useToast();
   const [orders, setOrders] = useState(null);
   const [view, setView] = useState(null);
@@ -304,7 +374,7 @@ export function OrdersList({ canSend, signal }) {
       <div className="mb-2 text-sm font-bold text-[#1D1D1F]">Finalised orders</div>
       <DataTable rows={orders || []} columns={cols} onRowClick={setView} defaultSort={{ key: 'when', dir: 'desc' }} serialNumber={false}
         empty={orders ? 'No order finalised yet — press Order finalised on a quoted row.' : 'Loading…'} />
-      <OrderView order={view} onClose={() => setView(null)} />
+      <OrderView order={view} onClose={() => setView(null)} canUndo={canSend} onUndone={() => { setView(null); load(); onChanged?.(); }} />
       <Modal open={!!teamFor} onClose={() => setTeamFor(null)} title={`${teamFor?.order_no || ''} — send to the team?`}
         footer={<>
           <Button variant="secondary" onClick={() => setTeamFor(null)}>Cancel</Button>

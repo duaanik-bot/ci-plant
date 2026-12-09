@@ -677,7 +677,8 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
           </div>
         ) : <div className="text-xs text-slate-400">none yet</div>}
         <AutoNotes e={e} />
-        {[...COST_STAGES, ...PRICE_STAGES].includes(e.stage) && costButton(e)}
+        {/* a finalised order's costing opens too, to check it or amend it (owner, 9 Dec 2026) */}
+        {([...COST_STAGES, ...PRICE_STAGES].includes(e.stage) || (e.stage === 'ordered' && e.costing_live)) && costButton(e)}
       </div>
     ),
   };
@@ -1092,7 +1093,7 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
       {tab === 'orders' && (
         <p className="mb-2 text-xs text-slate-500">Orders the customer agreed. <b>Order finalised</b> keeps the order with the rate agreed and the loss where it was booked below our cost, and sends the order sheet — the table of items, rates, output sheets, ups, boards and dies, with the KLDs — to the company mailbox. Click an order to see it line by line.</p>
       )}
-      {tab === 'orders' && <OrdersList canSend={!!mgmt} signal={ordersSignal} />}
+      {tab === 'orders' && <OrdersList canSend={!!mgmt} signal={ordersSignal} onChanged={reload} />}
       {stages && tab !== 'dropped' && rows && (
         <ViewChips view={view} onView={pickView} customers={customersOf(rowsOfTab(tab, rows))} customer={customer}
           onCustomer={c => { setCustomer(c); setBatchKey(null); }} batchKey={batchKey} onClearBatch={() => setBatchKey(null)} />

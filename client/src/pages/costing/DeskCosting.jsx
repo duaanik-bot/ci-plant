@@ -212,7 +212,8 @@ function StageNote({ e }) {
     : e.stage === 'price_pending' ? 'Final prices are saved for this enquiry. If this costing changes, they are marked "costing changed" in Final price.'
       : e.stage === 'quote_ready' ? 'Its prices are finalised. A change here is kept on the costing but does not reach the quotation — send the enquiry back to Final price first.'
         : e.stage === 'sent' ? 'Its quotation is sent. A change here is kept on the costing only.'
-          : e.stage === 'dropped' ? 'This enquiry is dropped — bring it back first, or saving does not move it.' : null;
+          : e.stage === 'dropped' ? 'This enquiry is dropped — bring it back first, or saving does not move it.'
+            : e.stage === 'ordered' ? 'This order is finalised. A change here is kept on the costing; the order keeps the rate and cost it was finalised at. To finalise it again on the amended costing, Undo the order on Orders, then Order finalised.' : null;
   if (!text) return null;
   return <div className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 ring-1 ring-amber-200">{text}</div>;
 }

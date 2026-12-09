@@ -1021,6 +1021,9 @@ describe('Enquiry desk — through the real app', {
       assert.match(m1.mime, new RegExp(`^To: ${company.replace(/[.]/g, '\\.')}$`, 'm'));
       assert.doesNotMatch(m1.mime, /^(Cc|Bcc):/mi);
       assert.match(m1.mime, /filename="KLD [^"]+\.pdf"/);
+      // both drawings go (9 Dec 2026): the one carton and the whole output
+      assert.match(m1.mime, /filename="KLD [^"]+one carton[^"]*\.pdf"/);
+      assert.match(m1.mime, /filename="KLD [^"]+whole output[^"]*\.pdf"/);
       for (const s of ['ORDER NEW DIE CARTON', 'ORDER OLD DIE CARTON', '6,000', `₹${rateB.toFixed(2)}`, '20 × 30 in', 'NEW DIE', o.order_no]) assert.ok(m1.body.includes(s), `mail has ${s}`);
       assert.doesNotMatch(m1.body, /loss|margin|cost/i);
       assert.ok(!m1.body.includes(lb.cost.toFixed(2)), 'no cost figure in the mail');
@@ -1062,6 +1065,26 @@ describe('Enquiry desk — through the real app', {
       assert.equal(list.status, 200);
       assert.deepEqual(list.body.map(x => x.order_no).sort(), [o.order_no, f.body.order.order_no].sort());
       assert.equal((await call('plain', 'GET', '/costing/enquiry-orders')).status, 403);
+
+      // Undo (owner, 9 Dec 2026: "after order is finalised, give rights to undo it"): Management only; the items go back to
+      // where they were finalised from (A and B: Quotations), the order leaves the list, kept in the history; once only.
+      assert.equal((await call('clerk', 'POST', `/costing/enquiry-orders/${o.id}/undo`)).status, 403);
+      const un = await call('md', 'POST', `/costing/enquiry-orders/${o.id}/undo`);
+      assert.equal(un.status, 200, JSON.stringify(un.body));
+      assert.equal(un.body.order_no, o.order_no);
+      assert.deepEqual(un.body.back.map(x => x.to), ['quote_ready', 'quote_ready']);
+      assert.equal(un.body.mailed?.to, company, 'the sheet that went is named, not called back');
+      for (const x of [a, b]) {
+        const e = await enquiry(x.id);
+        assert.equal(e.status, 'quote_ready');
+        assert.equal(e.order_no ?? null, null);
+      }
+      assert.equal((await db.one('SELECT count(*)::int AS n FROM enquiry_orders WHERE id = $1', [o.id])).n, 0);
+      assert.ok((await db.one(`SELECT detail FROM enquiry_events WHERE action = 'order_undo' AND enquiry_id IS NULL ORDER BY id DESC LIMIT 1`)).detail.order.order_no === o.order_no);
+      assert.equal((await call('md', 'POST', `/costing/enquiry-orders/${o.id}/undo`)).status, 404);
+      // and they can be finalised again
+      const re = await call('md', 'POST', '/costing/enquiries/order', { items: [{ id: a.id, qty: 5000, rate: rateA }], mail: false });
+      assert.equal(re.status, 201, JSON.stringify(re.body));
       // The plant-wide audit log: the order number, no rate.
       const aud = await db.q(`SELECT detail FROM audit_log WHERE entity = 'enquiry_order'`);
       assert.ok(aud.length >= 2);

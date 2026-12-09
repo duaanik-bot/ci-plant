@@ -93,7 +93,8 @@ export default function EnquiryDetail({ id, statuses, onClose, onChanged, onSave
   };
 
   const reread = () => api.get(`/costing/enquiries/${id}`).then(x => { setE(x); setForm(formOf(x)); setDirty(false); }).catch(() => {});
-  const canCost = e && ['new', 'ready', 'costing', 'costed', 'price_pending', 'quote_ready', 'sent'].includes(e.stage);
+  // a finalised order's costing opens too, to check or amend it (owner, 9 Dec 2026) — when it has one
+  const canCost = e && (['new', 'ready', 'costing', 'costed', 'price_pending', 'quote_ready', 'sent'].includes(e.stage) || (e.stage === 'ordered' && e.costing_live));
   const backTo = e && STAGE_BACKWARD[e.stage];
 
   const field = (k, label, props = {}) => (

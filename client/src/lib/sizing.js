@@ -218,14 +218,36 @@ export function proposals({ style, size, boards, gsm = null, rules = HOUSE_RULES
 
 // The picture of an option: rectangles in mm on the print sheet (x along its long side, y along its short side) —
 // each up's body, glue flap and flaps (the tuck closures, and the lock band of a lock bottom).
-export function layoutBlocks(planIn, reading, option, rules = HOUSE_RULES) {
-  // the output's settings (option.settings: gripper, edges, gap between ups) on top of the house rules
+// Where each up sits on the sheet (owner, 9 Dec 2026: "along with the KLD of one particular carton … the KLD of the whole
+// output"): one entry an up, in the layout's own frame — ox/oy its origin (across, along), turned = rotated 180°, the
+// plan, and how the frame lands on the sheet (acrossOn, the gripper and edge offsets). layoutBlocks (the coloured sketch)
+// and kldOutput (the die lines of every up, client/src/lib/kld.js) both place their ups from it.
+export function layoutUps(planIn, reading, option, rules = HOUSE_RULES) {
   const r = rulesWith(option?.settings, rules);
   const plan = typeof planIn?.along === 'function' ? planIn : cartonPlan(reading, r);
-  const { tube, face, w } = reading;
-  const { across, glue, tuck } = plan, gap = w + tuck, g = plan.gutter || 0;
-  // the gripper bites a long edge (y = 0 here); the edges come off the rest
+  const { tube, w } = reading;
+  const { across, tuck } = plan, gap = w + tuck, g = plan.gutter || 0;
   const { gripper, other } = r.margin;
+  const ups = [];
+  for (let i = 0; i < option.m; i++) {
+    for (let j = 0; j < option.n; j++) {
+      const ox = i * (across + g);
+      if (plan.construction === 'RTE') ups.push({ ox, oy: gap + j * (tube + gap + g), turned: false });
+      else {
+        const lk = plan.lock, pair = 2 * lk + 2 * tube + gap, k = Math.floor(j / 2);
+        ups.push(j % 2 === 0 ? { ox, oy: k * pair + lk + j * g, turned: false } : { ox, oy: k * pair + lk + tube + gap + j * g, turned: true });
+      }
+    }
+  }
+  // a point of the layout frame (u across, v along) on the sheet, mm from the gripper edge's left corner
+  const onSheet = (u, v) => (option.acrossOn === 'long' ? { x: other + u, y: gripper + v } : { x: other + v, y: gripper + u });
+  return { plan, ups, gripper, other, onSheet };
+}
+
+export function layoutBlocks(planIn, reading, option, rules = HOUSE_RULES) {
+  const { plan, ups, gripper, other } = layoutUps(planIn, reading, option, rules);
+  const { tube, face, w } = reading;
+  const { across, glue, tuck } = plan, gap = w + tuck;
   const blocks = [];
   const put = (ox, oy, turned, local) => {
     for (const [x, y, bw, bh, kind] of local) {
@@ -235,20 +257,15 @@ export function layoutBlocks(planIn, reading, option, rules = HOUSE_RULES) {
       blocks.push(option.acrossOn === 'long' ? { x: other + u, y: gripper + v, w: bw, h: bh, kind } : { x: other + v, y: gripper + u, w: bh, h: bw, kind });
     }
   };
-  for (let i = 0; i < option.m; i++) {
-    for (let j = 0; j < option.n; j++) {
-      const ox = i * (across + g);
-      if (plan.construction === 'RTE') {
-        put(ox, gap + j * (tube + gap + g), false, [
-          [0, 0, across, tube, 'body'], [0, 0, glue, tube, 'glue'],
-          [glue + face + w, tube, face, gap, 'flap'], [glue, -gap, face, gap, 'flap'],
-        ]);
-      } else {
-        const lk = plan.lock, pair = 2 * lk + 2 * tube + gap, k = Math.floor(j / 2);
-        const local = [[0, 0, across, tube, 'body'], [0, 0, glue, tube, 'glue'], [glue, tube, face, gap, 'flap'], [glue, -lk, across - glue, lk, 'flap']];
-        if (j % 2 === 0) put(ox, k * pair + lk + j * g, false, local);
-        else put(ox, k * pair + lk + tube + gap + j * g, true, local);
-      }
+  for (const up of ups) {
+    if (plan.construction === 'RTE') {
+      put(up.ox, up.oy, up.turned, [
+        [0, 0, across, tube, 'body'], [0, 0, glue, tube, 'glue'],
+        [glue + face + w, tube, face, gap, 'flap'], [glue, -gap, face, gap, 'flap'],
+      ]);
+    } else {
+      const lk = plan.lock;
+      put(up.ox, up.oy, up.turned, [[0, 0, across, tube, 'body'], [0, 0, glue, tube, 'glue'], [glue, tube, face, gap, 'flap'], [glue, -lk, across - glue, lk, 'flap']]);
     }
   }
   return blocks;

@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Download, ExternalLink, FileText, PenLine, UploadCloud } from 'lucide-react';
 import { api, auth } from '../../api.js';
 import { useToast } from '../../components/ui.jsx';
-import { kldBlank, kldSvg } from '../../lib/kld.js';
+import { kldBlank, kldOutput, kldOutputSvg, kldSvg } from '../../lib/kld.js';
 import {
   READING_LABEL, cleanSettings, closestLayout, inferLayout, layoutOptions, maxUps, outputText, overRulesText, settingsProblem,
 } from '../../lib/sizing.js';
@@ -25,6 +25,8 @@ export default function KldPanel({ value, size, entries = [], pending = null, on
   const entry = entries.find(same) || null;
   const [shown, setShown] = useState(null);          // { size_id, kld, title }
   const [busy, setBusy] = useState('');
+  // One carton, or the whole output: every up on the print sheet (owner, 9 Dec 2026)
+  const [view, setView] = useState('single');
   // The output (owner, 13 Nov 2026: "proper layout options also for output setting"): its settings in mm, as typed,
   // and the layout picked from the options (null = the saved KLD's, else the proposal's, else the first).
   const [settings, setSettings] = useState({ gripper: '', edge: '', gap: '' });
@@ -42,6 +44,11 @@ export default function KldPanel({ value, size, entries = [], pending = null, on
     const k = shown?.kld;
     if (!k) return '';
     return kldSvg(kldBlank({ construction: k.construction, tube: k.tube, face: k.face, w: k.w }), { title: `KLD ${shown.title || ''} · rev ${k.rev}` });
+  }, [shown]);
+  const wholeSvg = useMemo(() => {
+    const k = shown?.kld;
+    const o = k ? kldOutput(k) : null;
+    return o ? kldOutputSvg(o, { title: `Whole output KLD ${shown.title || ''} · rev ${k.rev}` }) : '';
   }, [shown]);
   // a saved KLD opens with its own output settings
   useEffect(() => {
@@ -85,15 +92,15 @@ export default function KldPanel({ value, size, entries = [], pending = null, on
       onDrawn?.();
     } catch { /* the error is already shown */ } finally { setBusy(''); }
   };
-  const download = async () => {
-    setBusy('pdf');
+  const download = async (part = 'single') => {
+    setBusy(`pdf-${part}`);
     try {
-      const res = await fetch(`/api/costing/sizes/${shown.size_id}/kld.pdf`, { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} });
+      const res = await fetch(`/api/costing/sizes/${shown.size_id}/kld.pdf?part=${part}`, { headers: auth.token ? { Authorization: `Bearer ${auth.token}` } : {} });
       if (!res.ok) throw new Error('The PDF could not be made');
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement('a');
       a.href = url;
-      a.download = `KLD ${shown.size_key} ${shown.style || ''} rev ${shown.kld.rev}.pdf`;
+      a.download = `KLD ${shown.size_key} ${shown.style || ''} ${part === 'output' ? 'whole output' : 'one up'} rev ${shown.kld.rev}.pdf`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (e) { toast.error(e.message); } finally { setBusy(''); }
@@ -125,9 +132,14 @@ export default function KldPanel({ value, size, entries = [], pending = null, on
           )}
           {k && (
             <>
-              <button type="button" onClick={download} disabled={!!busy}
+              <button type="button" onClick={() => download('single')} disabled={!!busy} title="The one carton at 1:1, for the die maker"
                 className="flex items-center gap-1 rounded-lg bg-white px-2 py-1 font-bold text-brand-700 ring-1 ring-brand-300 hover:bg-brand-50 disabled:opacity-50">
-                <Download size={12} />{busy === 'pdf' ? 'Making the PDF…' : 'Download PDF'}</button>
+                <Download size={12} />{busy === 'pdf-single' ? 'Making the PDF…' : 'One carton PDF'}</button>
+              {wholeSvg && (
+                <button type="button" onClick={() => download('output')} disabled={!!busy} title="Every up on the print sheet, with its die lines"
+                  className="flex items-center gap-1 rounded-lg bg-white px-2 py-1 font-bold text-brand-700 ring-1 ring-brand-300 hover:bg-brand-50 disabled:opacity-50">
+                  <Download size={12} />{busy === 'pdf-output' ? 'Making the PDF…' : 'Whole output PDF'}</button>
+              )}
               <button type="button" onClick={toDrive} disabled={!!busy}
                 className="flex items-center gap-1 rounded-lg bg-white px-2 py-1 font-bold text-brand-700 ring-1 ring-brand-300 hover:bg-brand-50 disabled:opacity-50">
                 <UploadCloud size={12} />{busy === 'drive' ? 'Saving…' : 'Save to Drive & share'}</button>
@@ -169,7 +181,18 @@ export default function KldPanel({ value, size, entries = [], pending = null, on
         </div>
       )}
       {over && <p className="mb-2 rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200">{over}</p>}
-      {svg && <div className="overflow-x-auto rounded-lg bg-white ring-1 ring-slate-100" dangerouslySetInnerHTML={{ __html: svg.replace('<svg ', '<svg style="width:100%;min-width:520px;height:auto" ') }} />}
+      {svg && wholeSvg && (
+        <div className="mb-1.5 inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold" role="tablist" aria-label="KLD view">
+          {[['single', 'One carton'], ['output', `Whole output · ${k.layout.m * k.layout.n} up`]].map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={view === key} onClick={() => setView(key)}
+              className={`rounded-md px-2.5 py-1 ${view === key ? 'bg-white text-brand-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
+          ))}
+        </div>
+      )}
+      {(view === 'output' && wholeSvg ? wholeSvg : svg) && (
+        <div className="overflow-x-auto rounded-lg bg-white ring-1 ring-slate-100"
+          dangerouslySetInnerHTML={{ __html: (view === 'output' && wholeSvg ? wholeSvg : svg).replace('<svg ', '<svg style="width:100%;min-width:520px;height:auto" ') }} />
+      )}
       {drive.length > 0 && (
         <ul className="mt-2 space-y-0.5 text-[11px] text-slate-600">
           {drive.map(d => (

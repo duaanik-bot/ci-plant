@@ -12,7 +12,7 @@
 //   LOCK — crash-lock bottom, tuck top: closure + tuck on the first face, dust flaps on the W panels at the top,
 //          lock flaps on the faces and glue tabs (with their 45° crease) on the W panels at the bottom. The lock flaps
 //          follow the standard pattern until the plant's own lock KLD is measured.
-import { HOUSE_RULES } from './sizing.js';
+import { HOUSE_RULES, IN, cleanSettings, layoutUps, rulesWith } from './sizing.js';
 
 const CUTBACK = 2.5;     // glue flap ends cut back (mm), as on the plant's drawings
 const CLEAR = 1;         // the tuck is this much narrower than its closure panel on each side
@@ -147,5 +147,77 @@ export function kldSvg(b, { title = '', note = '' } = {}) {
 <g class="dims" stroke="#0b7a4b" stroke-width="0.2" fill="#0b7a4b" font-size="3.2" font-family="Helvetica, Arial, sans-serif">${b.dims.map(dim).join('')}</g>
 <text x="0" y="${fmt(b.height + 16)}" font-size="4" font-family="Helvetica, Arial, sans-serif" fill="#1c2530">${esc(title)}</text>
 <text x="0" y="${fmt(b.height + 21)}" font-size="2.8" font-family="Helvetica, Arial, sans-serif" fill="#5a6572">${esc(note || 'mm · inner sizes · red = cut · blue dashed = crease · hatched = glue · green arrow = board grain')}</text>
+</svg>`;
+}
+
+// ── The whole output (owner, 9 Dec 2026: "along with the KLD of one particular carton (one layout), we should also be able
+// to draw the KLD of the whole output … if we are finalising one size 15 into 25 six-ups, we should be able to create the
+// whole output layout"). Every up's real cut and crease lines placed on the print sheet, where layoutUps puts it: the
+// sheet in mm (x along the long side, y down from the gripper edge), the gripper band, the usable area, each up
+// numbered. An up is drawn the right way round (never mirrored): rotated 180° when its layout turns it, a quarter
+// turn when its across direction lies on the sheet's short side.
+const PATH_NUM = /(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g;
+const movePath = (path, fn) => path.replace(PATH_NUM, (_, a, b) => { const p = fn(+a, +b); return `${fmt(p.x)},${fmt(p.y)}`; });
+
+// how far the blank runs below its body (the bottom closure + tuck, or the lock flaps)
+const bottomDepth = (reading, blank) => (reading.construction === 'LOCK' ? blank.lock : reading.w + blank.tuck);
+
+export function kldOutput(kld) {
+  const lay = kld?.layout;
+  if (!lay || !(lay.m > 0) || !(lay.n > 0) || !(lay.sheet_long > 0) || !(lay.sheet_short > 0)) return null;
+  const reading = { construction: kld.construction, tube: +kld.tube, face: +kld.face, w: +kld.w };
+  const blank = kldBlank(reading);
+  const { plan, ups, onSheet } = layoutUps(null, reading, { acrossOn: lay.across_on, m: lay.m, n: lay.n, settings: lay.settings });
+  const across = plan.across, tube = reading.tube;
+  const top = blank.height - (bottomDepth(reading, blank));      // the blank's top tip, y up from the body's base
+  const { other } = rulesWith(lay.settings).margin;
+  const mirrorX = 2 * other + plan.acrossFor(lay.m);   // turned over within the ups' own width: they stay at the edge
+  // The layout frame keeps the blank y up (as layoutBlocks does). On a sheet whose across runs along the long side
+  // that frame is a mirror image, so the whole sheet is turned over left to right: the drawing is then the printed
+  // side, rotated 180°. Across the short side the frame is already a quarter turn.
+  const flip = lay.across_on === 'long';
+  const placed = ups.map(up => {
+    const to = (xs, ys) => {
+      let x = xs, y = top - ys;
+      if (up.turned) { x = across - x; y = tube - y; }
+      const p = onSheet(up.ox + x, up.oy + y);
+      return flip ? { x: mirrorX - p.x, y: p.y } : p;
+    };
+    const mid = to(blank.glueWidth + reading.face + reading.w / 2, top - tube / 2);
+    return {
+      no: 0, turned: up.turned,
+      cut: blank.cut.map(c => movePath(c, to)), crease: blank.crease.map(c => movePath(c, to)), glue: movePath(blank.glue, to),
+      label: { x: r2(mid.x), y: r2(mid.y) },
+    };
+  });
+  // numbered as read: rows from the gripper down, left to right in each row
+  [...placed].sort((a, b) => Math.round(a.label.y) - Math.round(b.label.y) || a.label.x - b.label.x).forEach((u, i) => { u.no = i + 1; });
+  const st = cleanSettings(lay.settings);
+  return {
+    sheet: { w: r2(lay.sheet_long * IN), h: r2(lay.sheet_short * IN), long_in: lay.sheet_long, short_in: lay.sheet_short },
+    gripper: st.gripper, edge: st.edge, gap: st.gap, ups: placed, m: lay.m, n: lay.n, count: placed.length,
+    across_on: lay.across_on, construction: kld.construction,
+  };
+}
+
+// The whole output for the screen: the sheet, the gripper band, every up's cut (red), creases (blue dashed) and glue.
+export function kldOutputSvg(o, { title = '' } = {}) {
+  if (!o) return '';
+  const pad = 10, footer = 16, S = o.sheet;
+  const vw = S.w + pad * 2, vh = S.h + pad * 2 + footer;
+  const font = 'font-family="Helvetica, Arial, sans-serif"';
+  const num = Math.max(6, Math.min(18, S.w / 40));
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-pad} ${-pad} ${fmt(vw)} ${fmt(vh)}" role="img" aria-label="${esc(title || 'Whole output KLD')}">
+<defs><pattern id="kldo-h" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="4" stroke="#c99a1c" stroke-width="0.8"/></pattern></defs>
+<rect x="${-pad}" y="${-pad}" width="${fmt(vw)}" height="${fmt(vh)}" fill="#fff"/>
+<rect x="0" y="0" width="${S.w}" height="${S.h}" fill="#fbfcfe" stroke="#1c2530" stroke-width="0.8"/>
+${o.gripper > 0 ? `<rect x="0" y="0" width="${S.w}" height="${o.gripper}" fill="#e1e5ec"/><text x="4" y="${fmt(Math.max(o.gripper - 1.5, 4))}" font-size="${fmt(Math.min(5, Math.max(o.gripper - 1, 3)))}" fill="#5a6572" ${font}>GRIPPER ${o.gripper} mm</text>` : ''}
+${o.edge > 0 || o.gripper > 0 ? `<rect x="${o.edge}" y="${o.gripper}" width="${fmt(S.w - 2 * o.edge)}" height="${fmt(S.h - o.gripper - o.edge)}" fill="none" stroke="#8a94a3" stroke-width="0.4" stroke-dasharray="3 2"/>` : ''}
+${o.ups.map(u => `<path d="${u.glue}" fill="url(#kldo-h)" stroke="none"/>`).join('')}
+<g fill="none" stroke="#c0281c" stroke-width="0.5" stroke-linejoin="round">${o.ups.map(u => u.cut.map(p => `<path d="${p}"/>`).join('')).join('')}</g>
+<g fill="none" stroke="#1f4fa3" stroke-width="0.35" stroke-dasharray="2.5 1.5">${o.ups.map(u => u.crease.map(p => `<path d="${p}"/>`).join('')).join('')}</g>
+<g font-size="${fmt(num)}" font-weight="bold" fill="#1c2530" text-anchor="middle" ${font}>${o.ups.map(u => `<text x="${u.label.x}" y="${fmt(u.label.y + num / 3)}">${u.no}</text>`).join('')}</g>
+<text x="0" y="${fmt(S.h + 9)}" font-size="6" fill="#1c2530" ${font}>${esc(title)}</text>
+<text x="0" y="${fmt(S.h + 15)}" font-size="4.2" fill="#5a6572" ${font}>${esc(`${o.sheet.short_in} × ${o.sheet.long_in} in sheet · ${o.count} up (${o.m} × ${o.n}) · red = cut · blue dashed = crease · hatched = glue`)}</text>
 </svg>`;
 }

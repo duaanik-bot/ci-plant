@@ -11,7 +11,7 @@
 //   orderMail    the order sheet for the team at the company mailbox: rates, never a cost, margin or loss (those stay
 //                in CI Plant, as everywhere on the desk)
 // Pure: no database, no clock (the date comes in).
-import { num, quantityBreaks, STYLES } from './costing-engine.js';
+import { num, quantityBreaks, computeCosting, inputsAt, STYLES } from './costing-engine.js';
 import { HOUSE_RULES } from '../../client/src/lib/costingRules.js';
 import { ceilPaise, sizeText } from './enquiry-desk.js';
 
@@ -25,6 +25,56 @@ const why = text => Object.assign(new Error(text), { why: text, status: 400 });
 const artOf = e => [
   num(e.colours) > 0 ? `${num(e.colours)} colour${num(e.colours) === 1 ? '' : 's'}` : null, e.coating || null, e.specs || null,
 ].filter(Boolean).join(', ') || null;
+
+// ── Where the loss sits (owner, 9 Dec 2026: "when I am finalising an order at a lower rate, along with the number … give me
+// your analysis of loss, in which areas we have to compromise; it should not be more than 2 lines, I should also be able to
+// change the key lines"). Two lines at most, from the costing at the order's quantity: what the rate gives up against our
+// cost (or against the price we costed), then the heads that would have to give — the board's rate a kg it needs, the next
+// biggest head's cut a carton, and whether a bigger run would carry the rate. Null when the rate is at or over the costed
+// quote. Kept with the order line (loss_note); the person may rewrite it in the panel. Stays in CI Plant: never mailed.
+const rs = (x, dp = 2) => `₹${(Math.round(x * 10 ** dp) / 10 ** dp).toFixed(dp)}`;
+const pct = x => `${Math.round(x)}%`;
+const qtyWords = n => Math.round(n).toLocaleString('en-IN');
+const HEADS = [['board', 'board'], ['print', 'printing'], ['coat', 'coating'], ['dp', 'die & pasting'], ['process', 'process charge']];
+export const LOSS_NOTE_MAX = 400;
+export const cleanNote = t => String(t ?? '').replace(/\r/g, '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 2).join('\n').slice(0, LOSS_NOTE_MAX);
+
+export function lossNote(inputs, qty, rate) {
+  if (!inputs || !(qty > 0) || !(rate > 0)) return null;
+  const r = computeCosting(inputsAt(inputs, qty));
+  if (!r.ok) return null;
+  const cost = r.cost_per_unit, quote = r.quote_per_unit;
+  if (rate >= quote - 0.005) return null;
+  const gap = cost - rate;                          // > 0: a loss a carton
+  if (gap <= 0) {
+    const kept = rate - cost;
+    return cleanNote(`Booked at ${rs(rate)}: ${rs(quote - rate)} a carton under the ${rs(quote)} we costed, still ${rs(kept)} (${pct(kept / rate * 100)}) over our cost of ${rs(cost, 3)}.\n`
+      + `No loss: only the margin is given up; board, printing and the rest stay as costed.`);
+  }
+  const lost = gap * qty;
+  const one = `Booked at ${rs(rate)}: ${rs(gap, 3)} a carton (${pct(gap / cost * 100)}) under our cost of ${rs(cost, 3)}, ₹${qtyWords(lost)} lost on ${qtyWords(qty)} cartons.`;
+  // a rupee off a head saves more once P&F and misc ride on it
+  const p = r.parts, load = p.subtotal > 0 ? p.net / p.subtotal : 1;
+  const cut = lost / load;                           // what the heads (before P&F and misc) must give between them
+  const heads = HEADS.map(([k, label]) => ({ k, label, amount: num(p[k]) || 0 })).filter(h => h.amount > 0).sort((a, b) => b.amount - a.amount);
+  const asks = [];
+  for (const h of heads.slice(0, 2)) {
+    const share = pct(h.amount / p.subtotal * 100);
+    if (cut >= h.amount) continue;              // this head alone cannot carry it
+    if (h.k === 'board' && num(inputs.board_rate) > 0) {
+      const kg = num(inputs.board_rate) * (1 - cut / h.amount);
+      asks.push(`board at ${rs(kg)} a kg instead of ${rs(num(inputs.board_rate))} (board is ${share} of cost)`);
+    } else asks.push(`${h.label} ${rs(h.amount / qty, 3)} → ${rs((h.amount - cut) / qty, 3)} a carton`);
+  }
+  // a bigger run: the quantity at which our cost meets the rate, if double or five times the run gets there
+  let run = '';
+  for (const m of [2, 5]) {
+    const b = quantityBreaks(inputs, [qty * m])[0];
+    if (b?.ok && b.cost_per_unit <= rate) { run = `; or a run of ${qtyWords(qty * m)}, where our cost is ${rs(b.cost_per_unit, 3)}`; break; }
+  }
+  const two = asks.length ? `To recover it: ${asks.join(', or ')}${run}.` : `To recover it: no single head carries it${run}.`;
+  return cleanNote(`${one}\n${two}`);
+}
 
 // `quotationLine` = the item's line on the customer's quotation ({ qty, rate }), when it was quoted.
 // `edits` = { qty, rate, new_die } as the person left them in the panel; a missing quantity or rate is refused.
@@ -75,6 +125,9 @@ export function orderLine(e, { inputs = null, quotationLine = null, kld = null, 
     quoted: num(quotationLine?.rate) > 0 ? num(quotationLine.rate) : null,
     final: num(f?.final) > 0 ? num(f.final) : null,
     counter: num(counter?.theirs) > 0 ? num(counter.theirs) : null,
+    // where the loss sits: the person's two lines when they rewrote them, else CI Plant's (lossNote)
+    loss_note: edits && typeof edits.note === 'string' ? (cleanNote(edits.note) || null) : lossNote(inputs, qty, rate),
+    ...(edits && typeof edits.note === 'string' ? { loss_note_by: 'person' } : {}),
     // its rate to be taken from the customer's sales order once it is in (owner, 21 Nov 2026) — the rate above stands till then
     ...(edits?.so_auto ? { rate_from_so: true } : {}),
   };
@@ -97,7 +150,7 @@ const rate2 = n => `₹${(num(n) || 0).toFixed(2)}`;
 const sheetText = l => (l.sheet ? `${l.sheet.l} × ${l.sheet.w} in` : '—');
 const boardText = l => [l.board, l.gsm ? `${l.gsm} GSM` : null].filter(Boolean).join(', ') || '—';
 const dieText = l => (l.new_die ? 'NEW DIE' : 'Existing die');
-const kldText = l => (l.kld ? `KLD rev ${l.kld.rev} attached` : 'KLD not drawn yet');
+const kldText = l => (l.kld ? `KLD rev ${l.kld.rev} attached (one carton + whole output)` : 'KLD not drawn yet');
 const istDate = d => new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric' }).format(new Date(d));
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -111,7 +164,7 @@ export function orderMail({ order_no, customer, quotation_no = null, lines, by, 
   const head = [`Customer: ${customer || '—'}`, quotation_no ? `Quotation: ${quotation_no}` : null, `Finalised by ${by || '—'} on ${istDate(at)}`]
     .filter(Boolean).join(' · ');
   const ask = dies
-    ? 'Please arrange the dies accordingly: the new dies are marked NEW DIE, and their KLDs (die lines) are attached where drawn.'
+    ? 'Please arrange the dies accordingly: the new dies are marked NEW DIE, and their KLDs (die lines) are attached where drawn: the one carton and the whole output sheet.'
     : 'For your planning: these items run on existing dies.';
   const intro = `The orders below have been finalised with ${customer || 'the customer'} at these rates. ${ask}`;
 
@@ -205,3 +258,18 @@ export function withActuals(orderLines = [], matched = [], { pick = null } = {})
 // their indexes, for withActuals' `pick` (taken by themselves when the order is looked at — owner, 21 Nov 2026).
 export const autoPick = (orderLines = [], matched = []) => orderLines
   .map((l, i) => (l.rate_from_so && l.actual_rate == null && matched[i]?.so ? i : null)).filter(i => i != null);
+
+// ── Undo an order finalised (owner, 9 Dec 2026: "after order is finalised, give rights to undo it") ──────────────────────────
+// Where an item goes back to: the stage it was finalised from (kept on its 'order' event since 9 Dec 2026), else what the
+// row itself says — a counter-offer → Counter, a quotation sent → Sent, a quotation made → Quotations, final prices → Final
+// price, else Costing (costed). `was` = the event's stage, when kept; `quotationStatus` = its quotation's, when it has one.
+export const UNDO_TO = Object.freeze(['costing', 'price_pending', 'quote_ready', 'sent', 'countered']);
+export function undoStatus(e = {}, was = null, quotationStatus = null) {
+  if (UNDO_TO.includes(was)) return was;
+  const live = e.quotation_id && quotationStatus && !['cancelled', 'superseded'].includes(quotationStatus);
+  if (Array.isArray(e.counter) && e.counter.length) return 'countered';
+  if (live && quotationStatus === 'sent') return 'sent';
+  if (live) return 'quote_ready';
+  if (Array.isArray(e.final_prices) && e.final_prices.length) return 'price_pending';
+  return 'costing';
+}

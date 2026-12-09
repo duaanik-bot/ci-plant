@@ -43,6 +43,7 @@
 //   POST /costing/enquiries/order              Order finalised (Management): the order kept, rows → 'ordered', the order
 //                                              sheet sent to the COMPANY mailbox (the one send — gmail.js sendToCompany)
 //   GET  /costing/enquiry-orders · POST /costing/enquiry-orders/:id/mail (Management: Send again)
+//   POST /costing/enquiry-orders/:id/undo     (Management) the order undone: its items back where they were finalised from
 // A mailbox whose Gmail is connected (gmail_links, server/src/gmail.js) gets its draft from the SERVER, in the same
 // press — no robot. Not connected: the robot job, as before. Opening the desk notices drafts sent from Gmail.
 //
@@ -64,7 +65,7 @@ import {
   gmailConfigured, consentUrl, accessToken, forgetToken, replyHeaders, buildMime, rawOf, saveDraft, draftSent, openToken, revoke, replyAll,
   sendToCompany, readAllowed, threadOfMessageId,
 } from '../gmail.js';
-import { orderLine, orderTotals, orderMail, matchSalesOrder, withActuals, customerWord, autoPick } from '../order-finalise.js';
+import { orderLine, orderTotals, orderMail, undoStatus, matchSalesOrder, withActuals, customerWord, autoPick } from '../order-finalise.js';
 import { kldPdf } from '../kld-pdf.js';
 import { redirectUri, signState } from './gmail-link.js';
 import { startFetch, cloudLinks, cloudView, saveCloudLink, CLOUD_MAILBOXES } from '../enquiry-cloud.js';
@@ -1141,7 +1142,8 @@ async function orderRows(qc, list, lock = false) {
     return { ...e, stage, why, quotationLine: ql, kld: e.kld_rev ? { rev: Number(e.kld_rev), size_id: e.size_id } : null };
   });
 }
-const editsOf = it => (it ? { qty: it.qty, rate: it.rate, new_die: typeof it.new_die === 'boolean' ? it.new_die : undefined, so_auto: it.so_auto === true } : null);
+const editsOf = it => (it ? { qty: it.qty, rate: it.rate, new_die: typeof it.new_die === 'boolean' ? it.new_die : undefined, so_auto: it.so_auto === true,
+  note: typeof it.note === 'string' ? it.note : undefined } : null);
 const lineFor = (e, edits) => ({
   ...orderLine(e, { inputs: e.costing_inputs, quotationLine: e.quotationLine, kld: e.kld, edits }),
   quotation_no: e.quotationLine ? e.quotation_no : null,
@@ -1176,8 +1178,14 @@ async function mailOrder(id, u, { again = false } = {}) {
     for (const l of o.lines.filter(x => x.kld?.size_id)) {
       const row = await one('SELECT id, size_key, style, kld FROM costing_sizes WHERE id = $1 AND kld IS NOT NULL', [l.kld.size_id]);
       if (!row) continue;
-      const bytes = await kldPdf({ kld: row.kld, title: [l.product, l.size].filter(Boolean).join(' ') });
-      attachments.push({ name: `KLD ${row.size_key} ${row.style || ''} rev ${row.kld.rev || 1}.pdf`.replace(/\s+/g, ' '), mime: 'application/pdf', bytes: Buffer.from(bytes) });
+      // both drawings (owner, 9 Dec 2026: "send both the one single layout as well as the whole output"): the one carton at
+      // 1:1, and the whole output — every up on the print sheet — when the KLD has its layout
+      const title = [l.product, l.size].filter(Boolean).join(' ');
+      const name = what => `KLD ${row.size_key} ${row.style || ''} ${what} rev ${row.kld.rev || 1}.pdf`.replace(/\s+/g, ' ');
+      attachments.push({ name: name('one carton'), mime: 'application/pdf', bytes: Buffer.from(await kldPdf({ kld: row.kld, title, part: 'single' })) });
+      if (row.kld.layout?.m > 0 && row.kld.layout?.n > 0) {
+        attachments.push({ name: name('whole output'), mime: 'application/pdf', bytes: Buffer.from(await kldPdf({ kld: row.kld, title, part: 'output' })) });
+      }
     }
     const token = await accessToken(st.link);
     const sent = await sendToCompany(token, { from: st.link.email, company: st.company, subject: mail.subject, text: mail.text, html: mail.html, attachments });
@@ -1254,7 +1262,7 @@ r.post('/costing/enquiries/order', async (req, res, next) => {
         const l = lines[i];
         await qc(`UPDATE enquiries SET status = 'ordered', order_id = $2, updated_at = now(), updated_by_name = $3 WHERE id = $1`, [e.id, order.id, u.name]);
         await enquiryEvent(qc, { enquiryId: e.id, quotationId: e.quotation_id || null, action: 'order',
-          detail: { order_no: no, qty: l.qty, rate: l.rate, cost: l.cost, margin_total: l.margin_total, new_die: l.new_die } }, u);
+          detail: { order_no: no, qty: l.qty, rate: l.rate, cost: l.cost, margin_total: l.margin_total, new_die: l.new_die, was: e.status } }, u);
         await audit('enquiry', e.id, 'order', `${e.enquiry_no} — ${no}`, qc, u.name);
       }
       const n = ok.length;
@@ -1287,6 +1295,41 @@ r.get('/costing/enquiry-orders', async (req, res, next) => {
       } catch { o.so = null; }
     }
     res.json(orders);
+  } catch (e) { next(e); }
+});
+
+// Undo an order finalised (owner, 9 Dec 2026: "in costing module after order is finalised, give rights to undo it"). Management
+// only, as Finalise. Every item goes back to the stage it was finalised from (undoStatus) with its costing, prices and quotation
+// as they were, and the order is taken off the Orders list — kept whole in the desk's history (an 'order_undo' event) and the
+// audit log, so nothing is lost. An order sheet already mailed to the team is not called back: the answer says so.
+r.post('/costing/enquiry-orders/:id(\\d+)/undo', async (req, res, next) => {
+  try {
+    const u = req.costingUser;
+    needMgmt(u);
+    const id = intOrNull(req.params.id) || 0;
+    const out = await tx(async (qc) => {
+      const [o] = await qc('SELECT * FROM enquiry_orders WHERE id = $1 FOR UPDATE', [id]);
+      if (!o) throw fail(404, 'No such order — it may have been undone already.');
+      const rows = await qc(`SELECT e.id, e.enquiry_no, e.status, e.counter, e.final_prices, e.quotation_id, qt.status AS quotation_status,
+                                    (SELECT ev.detail->>'was' FROM enquiry_events ev WHERE ev.enquiry_id = e.id AND ev.action = 'order'
+                                       AND ev.detail->>'order_no' = $2 ORDER BY ev.id DESC LIMIT 1) AS was
+                               FROM enquiries e LEFT JOIN quotations qt ON qt.id = e.quotation_id
+                              WHERE e.order_id = $1 ORDER BY e.id FOR UPDATE OF e`, [id, o.order_no]);
+      const back = [];
+      for (const e of rows) {
+        const to = undoStatus(e, e.was, e.quotation_status);
+        await qc(`UPDATE enquiries SET status = $2, order_id = NULL, updated_at = now(), updated_by_name = $3 WHERE id = $1`, [e.id, to, u.name]);
+        await enquiryEvent(qc, { enquiryId: e.id, quotationId: e.quotation_id || null, action: 'order_undo', detail: { order_no: o.order_no, to } }, u);
+        await audit('enquiry', e.id, 'order_undo', `${e.enquiry_no} — ${o.order_no} undone, back to ${stageText(to)}`, qc, u.name);
+        back.push({ id: e.id, enquiry_no: e.enquiry_no, to });
+      }
+      // the whole order, as it was, in the desk's history before it leaves the list
+      await enquiryEvent(qc, { action: 'order_undo', detail: { order: o } }, u);
+      await qc('DELETE FROM enquiry_orders WHERE id = $1', [id]);
+      await audit('enquiry_order', id, 'undo', `${o.order_no} — undone: ${back.length} item${back.length === 1 ? '' : 's'} back on the desk`, qc, u.name);
+      return { order_no: o.order_no, back, mailed: o.mail_status === 'sent' ? { to: o.mail_to, at: o.mail_sent_at } : null };
+    });
+    res.json(out);
   } catch (e) { next(e); }
 });
 
