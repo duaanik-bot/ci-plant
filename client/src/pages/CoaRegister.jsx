@@ -11,6 +11,7 @@ import { Button, DataTable, KpiCard, Modal, PageHeader, ResetFilters, rowMatches
 import { FilterChip, FilterGroup, FilterRail } from '../components/FilterChip.jsx';
 import { AlertTriangle, Building2, Download, FileCheck2, FileWarning, Lock, ReceiptText } from 'lucide-react';
 import CoaMaker from '../components/coa/CoaMaker.jsx';
+import { coaSortKey, invoiceSortKey } from '../lib/coaSort.js';
 
 const pdfUrl = (no, download) => `/api/coa-register/${encodeURIComponent(no)}/pdf${download ? '?download=1' : ''}`;
 async function fetchPdf(no, download = false) {
@@ -155,9 +156,9 @@ export default function CoaRegister() {
   // row opens the COA, so only Download needs a button.
   const sub = 'text-[11px] font-normal leading-4 text-slate-400';
   const columns = [
-    { key: 'coa_no', label: 'COA No.', width: 'w-[104px]',
+    { key: 'coa_no', label: 'COA No.', width: 'w-[104px]', sortValue: coaSortKey,
       render: r => <div>{openBtn(r, <span className="whitespace-nowrap">{r.coa_no}</span>)}<div className={`${sub} whitespace-nowrap`}>{r.date_generated ? fmt.date(r.date_generated) : ''}</div></div> },
-    { key: 'invoice_no', label: 'Invoice', width: 'w-[104px]',
+    { key: 'invoice_no', label: 'Invoice', width: 'w-[104px]', sortValue: invoiceSortKey,
       render: r => <div className="whitespace-nowrap">{dash(r.invoice_no)}<div className={sub}>{r.invoice_date ? fmt.date(r.invoice_date) : ''}</div></div> },
     { key: 'customer', label: 'Customer', width: 'w-[124px]', render: r => <div className="leading-snug">{dash(r.customer)}</div> },
     { key: 'product', label: 'Product',
@@ -245,7 +246,7 @@ export default function CoaRegister() {
         searchValue={q} onSearchChange={setQ}
         searchPlaceholder="Search COA, invoice, product, PO, job card…"
         getRowId={r => r.coa_no}
-        defaultSort={{ key: 'invoice_no', dir: 'desc' }}
+        defaultSort={{ key: 'coa_no', dir: 'desc' }}
         rows={shown}
         onRowClick={r => setOpen(r)}
         empty={!loaded ? 'Loading the register…' : loadError
