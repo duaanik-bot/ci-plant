@@ -14,14 +14,15 @@ import { Button, Checkbox, Input, Modal, Textarea } from '../../components/ui.js
 import { hrApi, monthLabel } from '../../lib/hr.js';
 import { refusalText } from './PersonDrawer.jsx';
 
-const TITLE = { deactivate: 'Deactivate', activate: 'Activate', delete: 'Delete' };
+const TITLE = { deactivate: 'Mark as left', activate: 'Activate', delete: 'Delete' };
+const DONE = { deactivate: 'Marked as left', activate: 'Activated', delete: 'Deleted' };
 const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 
-export default function PersonStatusDialog({ action, people: given, month, draft, onClose, onDone }) {
+export default function PersonStatusDialog({ action, people: given, month, draft, leftOn, onClose, onDone }) {
   const [act, setAct] = useState(action);
   const [people, setPeople] = useState(given);
   const [reason, setReason] = useState('');
-  const [exitedOn, setExitedOn] = useState(today());
+  const [exitedOn, setExitedOn] = useState(leftOn || today());
   const [leaveOut, setLeaveOut] = useState(Boolean(draft));
   // Activate asks from which month (owner, 2026-11-26) — the payroll month open on screen to start with.
   const [fromMonth, setFromMonth] = useState(/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '') ? month : '');
@@ -52,9 +53,9 @@ export default function PersonStatusDialog({ action, people: given, month, draft
       }
     }
     setBusy(false);
-    if (!bad.length) { await onDone(`${TITLE[act]}d: ${plural(done)}`); return; }
+    if (!bad.length) { await onDone(`${DONE[act]}: ${plural(done)}`); return; }
     setRefused(bad);
-    if (done) await onDone(`${TITLE[act]}d: ${plural(done)}; ${bad.length} could not be`, { keepOpen: true });
+    if (done) await onDone(`${DONE[act]}: ${plural(done)}; ${bad.length} could not be`, { keepOpen: true });
   };
   const plural = n => `${n} ${n === 1 ? 'person' : 'people'}`;
 

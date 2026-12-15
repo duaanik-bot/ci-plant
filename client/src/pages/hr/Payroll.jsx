@@ -246,6 +246,50 @@ function PeopleLine({ label, tone, people, onOpen, hint }) {
   );
 }
 
+// People due this month who are not in the run: each is decided right here (owner, 2026-12-15 — "give me a button
+// whether I want to mark as left or whether I want to include"). Include opens the person's month for the figures;
+// Leave out is this month only; Mark as left takes them off this month and every later one.
+// The last day of the month before `month`: someone with no day in this month left by then.
+const dayBefore = month => new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 0)).toISOString().slice(0, 10);
+
+function MissingPeople({ people, month, canDecide, onOpen, onLeaveOut, onLeft }) {
+  const [busy, setBusy] = useState(false);
+  const act = async who => { setBusy(true); try { await onLeaveOut(who); } finally { setBusy(false); } };
+  const short = monthLabel(month).split(' ')[0];
+  return (
+    <div className="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-bold">Due this month with a pay setup, not in this run ({people.length})</span>
+        {canDecide && people.length > 1 && (
+          <span className="ml-auto flex flex-wrap gap-1.5">
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => act(people)}>Leave all out of {short}</Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => onLeft(people)}>Mark all as left</Button>
+          </span>
+        )}
+      </div>
+      <ul className="mt-1.5 max-h-72 divide-y divide-amber-900/10 overflow-auto">
+        {people.map(p => (
+          <li key={p.id} className="flex flex-wrap items-center gap-1.5 py-1.5">
+            <button type="button" onClick={() => onOpen(p.id)}
+              className="mr-auto font-semibold underline decoration-dotted underline-offset-2 hover:text-[#007AFF]">{p.name}</button>
+            {canDecide && (
+              <>
+                <Button size="sm" variant="secondary" disabled={busy} title={`Enter ${p.name}'s ${short} figures and save to include them`}
+                  onClick={() => onOpen(p.id)}>Include</Button>
+                <Button size="sm" variant="secondary" disabled={busy} title={`Not paid in ${short}; asked for again next month`}
+                  onClick={() => act([p])}>Leave out of {short}</Button>
+                <Button size="sm" variant="secondary" disabled={busy} title="No longer works here: off this month and every later one"
+                  onClick={() => onLeft([p])}>Mark as left</Button>
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+      {canDecide && <span className="mt-0.5 block text-[11px] opacity-80">Submit is refused until each is decided.</span>}
+    </div>
+  );
+}
+
 // ── Payments (a finalised run) ──────────────────────────────────────────────
 
 function PayDialog({ month, group, label, kind, nameOf, onClose, onDone }) {
@@ -838,6 +882,15 @@ export default function Payroll({ level }) {
   const shownIds = useMemo(() => new Set(filtered.map(r => r.id)), [filtered]);
   const picked = useMemo(() => filtered.filter(r => selected.has(r.id)), [filtered, selected]);
   const personOf = r => ({ id: toId(r.id), name: r.name, code: r.code });
+  // People not in the run are named by id and name only; their code comes from the people list.
+  const missingOf = p => ({ id: toId(p.id), name: p.name, code: people.find(x => String(x.id) === String(p.id))?.code });
+  const leaveOutOfMonth = async who => {
+    try {
+      await hrApi.saveRunInputs(month, who.map(p => ({ person_id: toId(p.id), include: false })), 'Left out from Exceptions');
+      toast.success(`Left out of ${monthLabel(month)}: ${who.length === 1 ? who[0].name : `${who.length} people`}`);
+    } catch (e) { toast.error(e.message); }
+    await load();
+  };
   const allShownPicked = filtered.length > 0 && filtered.every(r => selected.has(r.id));
   const pickShown = (test = () => true) => setSelected(new Set(filtered.filter(test).map(r => r.id)));
   // A Select chip: tick what it names and show only those; the same chip again shows everyone and clears the ticks.
@@ -1294,7 +1347,7 @@ export default function Payroll({ level }) {
     if (notInRun.length > 0) {
       reasons.push({
         tone: 'amber', key: 'notinrun',
-        text: `${plural(notInRun.length, 'person', 'people')} with a pay setup ${notInRun.length === 1 ? 'is' : 'are'} not in this run (active, or leaving during ${monthLabel(month)}). Submit is refused until each is included or left out (listed under Exceptions).`,
+        text: `${plural(notInRun.length, 'person', 'people')} with a pay setup ${notInRun.length === 1 ? 'is' : 'are'} not in this run (active, or leaving during ${monthLabel(month)}). Submit is refused until each is included, left out or marked as left (under Exceptions).`,
       });
     }
     if (run?.sent_back_reason) {
@@ -1615,8 +1668,9 @@ export default function Payroll({ level }) {
             )}
             {leftOut.length > 0 && <PeopleLine label="Left out this month" people={leftOut} onOpen={openDrawer} />}
             {notInRun.length > 0 && (
-              <PeopleLine tone="amber" label="Due this month with a pay setup, not in this run" people={notInRun} onOpen={openDrawer}
-                hint={status === 'draft' && canOperate ? 'Open a name to include them (no OT, no absence, or the figures you type) or leave them out — Submit is refused until each is decided.' : undefined} />
+              <MissingPeople people={notInRun} month={month} canDecide={status === 'draft' && canPay} onOpen={openDrawer}
+                onLeaveOut={leaveOutOfMonth}
+                onLeft={who => setStatusFor({ action: 'deactivate', leftOn: dayBefore(month), people: who.map(missingOf) })} />
             )}
           </section>
 
@@ -1920,7 +1974,7 @@ export default function Payroll({ level }) {
         </ActionDialog>
       )}
       {statusFor && (
-        <PersonStatusDialog action={statusFor.action} people={statusFor.people} month={month} draft={status === 'draft'}
+        <PersonStatusDialog action={statusFor.action} leftOn={statusFor.leftOn} people={statusFor.people} month={month} draft={status === 'draft'}
           onClose={() => setStatusFor(null)}
           onDone={async (msg, { keepOpen = false } = {}) => {
             toast.success(msg);
