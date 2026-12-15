@@ -75,6 +75,14 @@ function SettingsModal({ open, onClose, onSaved }) {
       onSaved?.();
     } catch (e) { toast.error(e.message); } finally { setBusy(false); }
   };
+  const setMailTest = async on => {
+    setBusy(true);
+    try {
+      const c = await api.put('/coa-maker/settings', { mail_test: on });
+      setCfg(c);
+      toast.success(on ? 'Ready mails are marked [TEST] again.' : 'Ready mails now go out without [TEST].');
+    } catch (e) { toast.error(e.message); } finally { setBusy(false); }
+  };
   return (
     <Modal open={open} onClose={onClose} title="COA maker — link to Claude"
       footer={<><Button variant="secondary" onClick={onClose}>Close</Button>
@@ -91,6 +99,22 @@ function SettingsModal({ open, onClose, onSaved }) {
           <Input type="password" value={token} onChange={e => setToken(e.target.value)} autoComplete="off" placeholder={cfg?.token_hint ? `Token saved (${cfg.token_hint})` : 'sk-ant-…'} />
         </Field>
         {cfg && <div className={`text-xs font-semibold ${cfg.linked ? 'text-emerald-700' : 'text-amber-700'}`}>{cfg.linked ? 'Linked.' : 'Not linked yet.'}</div>}
+        {cfg && (
+          <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+            <div className="font-semibold text-slate-700">The "COAs ready" mail</div>
+            <p className="text-slate-500">
+              Sent by CI Plant from the company mailbox (mppchd) to <b>{cfg.mail_to}</b> when a job is done.
+            </p>
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input type="checkbox" className="mt-0.5" checked={!!cfg.mail_test} disabled={busy}
+                onChange={e => setMailTest(e.target.checked)} />
+              <span>
+                <b>Test mode</b> — the subject starts with <b>[TEST]</b> and the mail says it is a test.
+                Untick when the COA maker goes live.
+              </span>
+            </label>
+          </div>
+        )}
       </div>
     </Modal>
   );

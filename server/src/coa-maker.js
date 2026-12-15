@@ -14,16 +14,18 @@
 //      finished COA PDFs, done. A pass that leaks opens that one job for PASS_HOURS, nothing more.
 //   3. COA numbers run in one sequence, so only ONE job runs at a time: a job pressed while another is working waits
 //      its turn (fire_status 'turn') and is fired when the one before it finishes (fireNext).
-//   4. When it is done, CI Plant mails the uploader from the business mailbox (mppchd), with mppchd copied
-//      (gmail.js sendToStaff) — the Drive links, and a note that the PDFs are in CI Plant.
+//   4. When it is done, CI Plant mails the finance mailbox from the business mailbox (mppchd) (owner, 15 Dec 2026:
+//      "let the email also flow from MPP to finance.colourimpressions"; gmail.js sendToFinance) — the Drive links, and
+//      a note that the PDFs are in CI Plant. While the COA maker is being tried out its subject starts "[TEST]" (owner:
+//      "so that my team may not get confused"); an admin turns that off in the settings when it goes live.
 import crypto from 'node:crypto';
 import { q, one, tx } from './db.js';
 import { fireRoutine } from './routes/avs-intake.js';
 import { setupProblem } from '../../client/src/lib/avs.js';
-import { accessToken, gmailConfigured, sendToStaff } from './gmail.js';
+import { accessToken, gmailConfigured, sendToFinance } from './gmail.js';
 
 export const PASS_HOURS = 6;
-export const KEYS = Object.freeze({ url: 'coa_routine_fire_url', token: 'coa_routine_token' });
+export const KEYS = Object.freeze({ url: 'coa_routine_fire_url', token: 'coa_routine_token', mailTest: 'coa_mail_test' });
 // A run that has said nothing for this long is taken as dead: its job may be started again, and the next job's turn comes.
 export const STALE_MIN = 120;
 // A start that the routine never claimed is fired again after this long, when someone opens the page or presses Retry.
@@ -79,6 +81,23 @@ export async function routineLink() {
   }
 }
 export const linked = cfg => !!(cfg?.routine_fire_url && cfg?.routine_token);
+
+// Test mode for the ready mail: ON unless an admin has turned it off ('no'). A missing setting is a test.
+export async function mailTestMode() {
+  try {
+    const row = await one('SELECT value FROM avs.settings WHERE key = $1', [KEYS.mailTest]);
+    return String(row?.value ?? '').trim().toLowerCase() !== 'no';
+  } catch (e) {
+    if (MISSING.has(e?.code)) return true;
+    throw e;
+  }
+}
+export async function saveMailTestMode(on, user) {
+  await q(`INSERT INTO avs.settings (key, value, note) VALUES ($1, $2, $3)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, note = EXCLUDED.note`,
+  [KEYS.mailTest, on ? 'yes' : 'no', `set by ${user?.name || 'admin'} ${new Date().toISOString()} (COA maker mail test mode)`]);
+  return mailTestMode();
+}
 
 // Save the link. An empty token keeps the one saved. Another routine's link is refused: the AVS check's or an
 // enquiry desk's — each does its own work with its own prompt.
@@ -183,17 +202,20 @@ export async function jobOfPass(pass) {
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const safeUrl = u => (/^https:\/\/(drive|docs)\.google\.com\//.test(String(u || '')) ? String(u) : null);
 
-export function readyMail(job, coas, appUrl = 'https://motionci.in') {
+export function readyMail(job, coas, appUrl = 'https://motionci.in', { test = true } = {}) {
   const folders = (Array.isArray(job.folders) ? job.folders : []).map(f => ({ invoice: String(f?.invoice ?? '').slice(0, 60), url: safeUrl(f?.url) }))
     .filter(f => f.url);
   const range = coas.length ? `${coas[0].coa_no}${coas.length > 1 ? ` to ${coas[coas.length - 1].coa_no}` : ''}` : '';
   const invoices = [...new Set(coas.map(c => c.invoice_no).filter(Boolean))];
-  const subject = `COAs ready — ${coas.length} COA${coas.length === 1 ? '' : 's'}${invoices.length ? ` for ${invoices.join(', ')}` : ''} (${jobLabel(job.id)})`;
+  const subject = `${test ? '[TEST] ' : ''}COAs ready — ${coas.length} COA${coas.length === 1 ? '' : 's'}${invoices.length ? ` for ${invoices.join(', ')}` : ''} (${jobLabel(job.id)})`;
   const page = `${appUrl}/coa-register`;
+  const who = job.queued_by_name || 'a colleague';
+  const testLine = 'TEST — this mail comes from the new COA maker in CI Plant while it is being tried out. Please check the COAs before using them.';
   const text = [
-    `Dear ${job.queued_by_name || 'colleague'},`,
+    ...(test ? [testLine, ''] : []),
+    'Dear Finance team,',
     '',
-    `The COAs for the invoices you uploaded in CI Plant (${jobLabel(job.id)}) are ready: ${coas.length} COA${coas.length === 1 ? '' : 's'}${range ? `, ${range}` : ''}.`,
+    `The COAs for the invoices ${who} uploaded in CI Plant (${jobLabel(job.id)}) are ready: ${coas.length} COA${coas.length === 1 ? '' : 's'}${range ? `, ${range}` : ''}.`,
     '',
     ...coas.map(c => `  ${c.coa_no}  ${c.invoice_no || ''}  ${c.product || c.file_name}`),
     '',
@@ -203,8 +225,9 @@ export function readyMail(job, coas, appUrl = 'https://motionci.in') {
     '— CI Plant (sent automatically)',
   ].join('\n');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#1c1c1e">
-<p>Dear ${esc(job.queued_by_name || 'colleague')},</p>
-<p>The COAs for the invoices you uploaded in CI Plant (${esc(jobLabel(job.id))}) are ready: <b>${coas.length} COA${coas.length === 1 ? '' : 's'}</b>${range ? `, ${esc(range)}` : ''}.</p>
+${test ? `<p style="background:#fff4e5;border:1px solid #f5c26b;padding:8px;color:#8a4b00"><b>${esc(testLine)}</b></p>` : ''}
+<p>Dear Finance team,</p>
+<p>The COAs for the invoices ${esc(who)} uploaded in CI Plant (${esc(jobLabel(job.id))}) are ready: <b>${coas.length} COA${coas.length === 1 ? '' : 's'}</b>${range ? `, ${esc(range)}` : ''}.</p>
 <table cellpadding="4" style="border-collapse:collapse;font-size:13px">${coas.map(c => `<tr><td><b>${esc(c.coa_no)}</b></td><td>${esc(c.invoice_no || '')}</td><td>${esc(c.product || c.file_name)}</td></tr>`).join('')}</table>
 ${folders.length ? `<p>In Google Drive:<br>${folders.map(f => `${f.invoice ? `${esc(f.invoice)}: ` : ''}<a href="${esc(f.url)}">${esc(f.url)}</a>`).join('<br>')}</p>` : ''}
 <p>Download them one by one or all as a ZIP in CI Plant: <a href="${esc(page)}">${esc(page)}</a></p>
@@ -227,6 +250,7 @@ export async function sendReadyMails({ max = 5, appUrl } = {}) {
               WHERE mail_status = 'waiting'`);
     return out;
   }
+  const test = await mailTestMode();
   for (let k = 0; k < max; k++) {
     const job = await tx(async (qc, oc) => {
       const row = await oc(`SELECT * FROM coa_jobs WHERE mail_status IN ('waiting', 'failed') AND status = 'done'
@@ -239,9 +263,9 @@ export async function sendReadyMails({ max = 5, appUrl } = {}) {
     if (!job) break;
     const coas = await q(`SELECT coa_no, invoice_no, product, file_name FROM coa_job_coas WHERE job_id = $1 ORDER BY coa_no`, [job.id]);
     try {
-      const m = readyMail(job, coas, appUrl);
+      const m = readyMail(job, coas, appUrl, { test });
       const token = await accessToken(link);
-      const sent = await sendToStaff(token, { from: link.email, userId: job.queued_by, ...m });
+      const sent = await sendToFinance(token, { from: link.email, ...m });
       await q(`UPDATE coa_jobs SET mail_status = 'sent', mailed_at = now(), mail_message_id = $2, mail_to = $3, mail_error = NULL
                 WHERE id = $1 AND mail_status = 'sending'`, [job.id, sent.message_id, sent.to.join(', ')]);
       await q(`UPDATE gmail_links SET last_used_at = now() WHERE mailbox = 'business'`).catch(() => {});

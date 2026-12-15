@@ -74,21 +74,20 @@ test('CI Plant sends to nobody but the company: one Gmail send, sendToOwnMailbox
       if (/\bsendToCompany\b/.test(src) && f !== 'gmail.js') importers.push(`${f}:company`);
       if (/\bsendToOwnMailboxes\b/.test(src) && f !== 'gmail.js') importers.push(`${f}:own`);
       if (/\bsendDraft\b/.test(src) && f !== 'gmail.js') importers.push(`${f}:draft`);
-      if (/\bsendToStaff\b/.test(src) && f !== 'gmail.js') importers.push(`${f}:staff`);
+      if (/\bsendToFinance\b/.test(src) && f !== 'gmail.js') importers.push(`${f}:finance`);
       if (f !== 'gmail.js') assert.doesNotMatch(src, /\bownAddresses\b/, `${f} must not choose who counts as the company's own mailboxes`);
-      if (f !== 'gmail.js') assert.doesNotMatch(src, /\bstaffReader\b/, `${f} must not choose who the COA mail goes to`);
       if (f === 'gmail.js') continue;
       assert.doesNotMatch(src, SEND, `${f} calls Gmail send`);
     }
   }
-  assert.deepEqual(importers.sort(), ['artwork-flow.js:draft', 'artwork-notice.js:own', 'coa-maker.js:staff', 'enquiries.js:company'],
-    'only the order sheet (sendToCompany), the artwork notice (sendToOwnMailboxes), the artwork Send email (sendDraft) and the COA ready mail (sendToStaff) send');
+  assert.deepEqual(importers.sort(), ['artwork-flow.js:draft', 'artwork-notice.js:own', 'coa-maker.js:finance', 'enquiries.js:company'],
+    'only the order sheet (sendToCompany), the artwork notice (sendToOwnMailboxes), the artwork Send email (sendDraft) and the COA ready mail (sendToFinance) send');
   const gm = readFileSync(new URL('./gmail.js', import.meta.url), 'utf8');
   const hits = [...gm.matchAll(SEND)];
-  assert.equal(hits.length, 3, 'three sends in gmail.js: to the company, a reviewed draft, and the COA ready mail to a login and the company');
+  assert.equal(hits.length, 3, 'three sends in gmail.js: to the company, a reviewed draft, and the COA ready mail to the finance mailbox');
   const inside = (name, i) => { const from = gm.indexOf(`export async function ${name}`); const to = gm.indexOf('\n}\n', from); return from > 0 && i > from && i < to; };
-  assert.ok(hits.every(h => inside('sendToOwnMailboxes', h.index) || inside('sendDraft', h.index) || inside('sendToStaff', h.index)),
-    'each inside sendToOwnMailboxes, sendDraft or sendToStaff');
+  assert.ok(hits.every(h => inside('sendToOwnMailboxes', h.index) || inside('sendDraft', h.index) || inside('sendToFinance', h.index)),
+    'each inside sendToOwnMailboxes, sendDraft or sendToFinance');
   const writes = [...gm.matchAll(/gmailCall\(token, '(POST|PUT|DELETE|PATCH)', `?'?([^`',]+)/g)].map(m => `${m[1]} ${m[2]}`);
   assert.deepEqual(writes.sort(), ['DELETE /drafts/${encodeURIComponent(draftId)}', 'POST /drafts', 'POST /drafts/send', 'POST /messages/send', 'POST /messages/send', 'PUT /drafts/${encodeURIComponent(draftId)}'].sort(),
     'the only Gmail writes are draft create / update / delete, the company send and sending a reviewed draft');
@@ -96,7 +95,7 @@ test('CI Plant sends to nobody but the company: one Gmail send, sendToOwnMailbox
   assert.deepEqual(uploads, ['/drafts?uploadType=multipart'], 'the upload door only ever makes a draft');
 });
 
-test('sendToStaff: the COA ready mail goes to one login\'s own e-mail with the business mailbox copied — never anyone else', async () => {
+test('sendToFinance: the COA ready mail goes to the one fixed finance mailbox — no Cc, no Bcc, whatever the caller passes', async () => {
   const seen = [];
   const was = globalThis.fetch;
   globalThis.fetch = async (url, opts) => {
@@ -104,28 +103,17 @@ test('sendToStaff: the COA ready mail goes to one login\'s own e-mail with the b
     return { status: 200, ok: true, statusText: 'OK', json: async () => ({ id: 'm-9', threadId: 't-9' }) };
   };
   try {
-    const reader = staff => async id => { assert.equal(id, 7); return { staff, company: 'office@plant.test' }; };
-    const out = await g.sendToStaff('tok', { staffReader: reader('rohit@staff.test'), from: 'office@plant.test', userId: 7, subject: 'COAs ready', text: 'x' });
-    assert.deepEqual(out.to, ['rohit@staff.test', 'office@plant.test']);
+    assert.equal(g.COA_MAIL_TO, 'finance.colourimpressions@gmail.com');
+    // a caller that tries to add a recipient is ignored: the function takes no address but its own
+    const out = await g.sendToFinance('tok', { from: 'office@plant.test', to: ['customer@else.test'], cc: ['x@y.test'], subject: '[TEST] COAs ready', text: 'x' });
+    assert.deepEqual(out.to, ['finance.colourimpressions@gmail.com']);
+    assert.equal(out.message_id, 'm-9');
     const mime = Buffer.from(seen[0].body.raw, 'base64url').toString('utf8');
     assert.match(seen[0].url, /\/messages\/send$/);
-    assert.match(mime, /^To: rohit@staff\.test$/m);
-    assert.match(mime, /^Cc: office@plant\.test$/m);
-    assert.doesNotMatch(mime, /^Bcc:/mi);
-    // a login whose e-mail is not a plain address (or is the company's own) → the company mailbox alone
-    for (const odd of ['rohit', '', 'a@b.test\r\nBcc: z@w.test', 'office@plant.test']) {
-      seen.length = 0;
-      const o = await g.sendToStaff('tok', { staffReader: reader(odd), from: 'office@plant.test', userId: 7, subject: 's', text: 't' });
-      assert.deepEqual(o.to, ['office@plant.test']);
-      const m = Buffer.from(seen[0].body.raw, 'base64url').toString('utf8');
-      assert.match(m, /^To: office@plant\.test$/m);
-      assert.doesNotMatch(m, /^(Cc|Bcc):/mi);
-    }
-    // no business mailbox → nothing is sent
-    seen.length = 0;
-    await assert.rejects(g.sendToStaff('tok', { staffReader: async () => ({ staff: 'rohit@staff.test', company: '' }), from: 'x', userId: 7, subject: 's', text: 't' }),
-      /business mailbox/);
-    assert.equal(seen.length, 0);
+    assert.match(mime, /^To: finance\.colourimpressions@gmail\.com$/m);
+    assert.match(mime, /^From: office@plant\.test$/m);
+    assert.doesNotMatch(mime, /^(Cc|Bcc):/mi);
+    assert.doesNotMatch(mime, /customer@else|x@y\.test/);
   } finally { globalThis.fetch = was; }
 });
 

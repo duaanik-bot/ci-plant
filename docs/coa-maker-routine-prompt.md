@@ -5,8 +5,9 @@ Tally sales-invoice PDFs and press **Make COAs**. CI Plant then fires this cloud
 task through its API trigger. The task makes the COAs with the
 `coa-colour-impressions` skill, exactly as a person running the skill would. It
 hands each COA PDF back to CI Plant and reports what it did. CI Plant shows the
-progress, offers the ZIP and single downloads, and mails the uploader from
-mppchd. **The task never sends mail.**
+progress, offers the ZIP and single downloads, and mails
+finance.colourimpressions@gmail.com from mppchd (with "[TEST]" in the subject
+while it is being tried out). **The task never sends mail.**
 
 ## Setting up the task (once)
 
@@ -117,7 +118,7 @@ a retry: stop.
    - Failure (or partly done and you cannot finish): `{"ok": false, "error": "<what went wrong, in plain words>", "summary": "<what was done before it stopped>"}`.
      COAs already handed in stay downloadable. Staff can press Retry, and the retry run sees
      them in `coas_already_filed`.
-   CI Plant then mails the uploader from mppchd. **You never send or draft any email.**
+   CI Plant then mails the finance mailbox from mppchd. **You never send or draft any email.**
 
 ### Never
 

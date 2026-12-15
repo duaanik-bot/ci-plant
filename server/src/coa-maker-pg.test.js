@@ -152,6 +152,16 @@ describe('COA maker — through the real app', {
     assert.equal(r.body.linked, true);
     assert.equal(r.body.token_hint, '…wxyz');
     assert.ok(!JSON.stringify((await call('admin', 'GET', '/coa-maker/settings')).body).includes('aaaa'));
+    // the ready mail: to the finance mailbox, in test mode until an admin turns it off
+    const st = (await call('admin', 'GET', '/coa-maker/settings')).body;
+    assert.equal(st.mail_to, 'finance.colourimpressions@gmail.com');
+    assert.equal(st.mail_test, true, 'test mode is on until someone turns it off');
+    assert.equal((await call('qc', 'PUT', '/coa-maker/settings', { mail_test: false })).status, 403);
+    const off = await call('admin', 'PUT', '/coa-maker/settings', { mail_test: false });
+    assert.equal(off.status, 200);
+    assert.equal(off.body.mail_test, false);
+    assert.equal(off.body.linked, true, 'turning test mode off leaves the routine link alone');
+    assert.equal((await call('admin', 'PUT', '/coa-maker/settings', { mail_test: true })).body.mail_test, true);
   });
 
   test('Retry starts the routine with a one-time pass for the job', async () => {

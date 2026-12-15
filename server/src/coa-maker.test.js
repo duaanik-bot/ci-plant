@@ -107,7 +107,15 @@ test('the ready mail lists the COAs, links only Google Drive folders, and escape
     { coa_no: 'CI-COA-0202', invoice_no: 'CI/26-27/0650', product: 'Acebrobid' },
   ];
   const m = readyMail(job, coas, 'https://motionci.in');
-  assert.equal(m.subject, 'COAs ready — 2 COAs for CI/26-27/0650 (Job 0003)');
+  // test mode is the default: the subject starts [TEST] and the mail says so first (owner: "so that my team may not get confused")
+  assert.equal(m.subject, '[TEST] COAs ready — 2 COAs for CI/26-27/0650 (Job 0003)');
+  assert.match(m.text, /^TEST — /);
+  assert.match(m.html, /TEST — this mail comes from the new COA maker/);
+  assert.match(m.text, /Dear Finance team,/);
+  assert.match(m.text, /invoices Rohit <QC> uploaded/);
+  const live = readyMail(job, coas, 'https://motionci.in', { test: false });
+  assert.equal(live.subject, 'COAs ready — 2 COAs for CI/26-27/0650 (Job 0003)');
+  assert.doesNotMatch(live.text + live.html, /TEST/);
   assert.match(m.text, /CI-COA-0201 to CI-COA-0202/);
   assert.match(m.text, /https:\/\/drive\.google\.com\/drive\/folders\/abc123/);
   assert.doesNotMatch(m.text + m.html, /evil\.test|javascript:/);

@@ -11,7 +11,8 @@
 //   GET    /coa-maker/jobs/:id/coas/:no/pdf   one COA (inline; ?download=1 as a download)
 //   GET    /coa-maker/jobs/:id/zip            all the job's COAs as one ZIP
 //   GET    /coa-maker/settings                the routine link (admin; the token only as its last four characters)
-//   PUT    /coa-maker/settings                save it (admin)
+//                                             and whether the ready mail is still a test ([TEST] in its subject)
+//   PUT    /coa-maker/settings                save them (admin)
 //
 // Who: a login with the COA Register module opens it and makes COAs. Downloading follows the register's rule — the
 // "Download COA" right (admins always) — and the person who uploaded a job may always download that job's COAs.
@@ -24,9 +25,10 @@ import { markUncacheable } from '../data-tables.js';
 import { avsSettings, callDrive, linked as avsLinked } from './avs-intake.js';
 import {
   COA_NO, INBOX, INVOICE_MAX_BYTES, MAX_INVOICES, cleanFileName, fireJob, invoiceProblem, jobLabel, linked, needsFire,
-  releaseStale, routineLink, saveRoutineLink, sendReadyMailsSoft, sha256, tokenHint,
+  mailTestMode, releaseStale, routineLink, saveMailTestMode, saveRoutineLink, sendReadyMailsSoft, sha256, tokenHint,
 } from '../coa-maker.js';
 import { zipFiles } from '../zip.js';
+import { COA_MAIL_TO } from '../gmail.js';
 
 const r = Router();
 const MISSING = new Set(['42P01', '3F000']);
@@ -239,16 +241,27 @@ r.get('/coa-maker/jobs/:id/zip', async (req, res, next) => {
 r.get('/coa-maker/settings', adminOnly, async (_req, res, next) => {
   try {
     const cfg = await routineLink();
-    res.json({ linked: linked(cfg), fire_url: cfg.routine_fire_url, token_hint: tokenHint(cfg.routine_token) });
+    res.json({ linked: linked(cfg), fire_url: cfg.routine_fire_url, token_hint: tokenHint(cfg.routine_token),
+      mail_to: COA_MAIL_TO, mail_test: await mailTestMode() });
   } catch (e) { next(e); }
 });
 
 r.put('/coa-maker/settings', adminOnly, async (req, res, next) => {
   try {
-    const out = await saveRoutineLink({ fire_url: req.body?.fire_url, token: req.body?.token }, req.login);
-    if (out.problem) return res.status(400).json({ error: out.problem });
-    await audit('coa_job', null, 'settings', 'COA maker routine link saved', q, req.login.name).catch(() => {});
-    res.json({ linked: linked(out.cfg), fire_url: out.cfg.routine_fire_url, token_hint: tokenHint(out.cfg.routine_token) });
+    const b = req.body || {};
+    let cfg;
+    if (b.fire_url != null || b.token != null) {
+      const out = await saveRoutineLink({ fire_url: b.fire_url, token: b.token }, req.login);
+      if (out.problem) return res.status(400).json({ error: out.problem });
+      cfg = out.cfg;
+      await audit('coa_job', null, 'settings', 'COA maker routine link saved', q, req.login.name).catch(() => {});
+    } else cfg = await routineLink();
+    if (typeof b.mail_test === 'boolean') {
+      await saveMailTestMode(b.mail_test, req.login);
+      await audit('coa_job', null, 'settings', `COA ready mail test mode ${b.mail_test ? 'on' : 'off'}`, q, req.login.name).catch(() => {});
+    }
+    res.json({ linked: linked(cfg), fire_url: cfg.routine_fire_url, token_hint: tokenHint(cfg.routine_token),
+      mail_to: COA_MAIL_TO, mail_test: await mailTestMode() });
   } catch (e) {
     if (MISSING.has(e?.code)) return res.status(503).json({ error: 'avs.settings is not on this database.' });
     next(e);
