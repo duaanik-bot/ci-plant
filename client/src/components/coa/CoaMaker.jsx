@@ -278,7 +278,7 @@ export default function CoaMaker() {
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Sparkles size={16} className="text-brand-600" />
         <h2 className="text-sm font-bold text-slate-800">Make COAs from invoices</h2>
-        <span className="text-xs text-slate-500">Add the Tally sales-invoice PDFs, press Make COAs. Claude makes one COA per invoice line, files them in Drive and mails you when they are ready.</span>
+        <span className="text-xs text-slate-500">Add the Tally sales-invoice PDFs, press Make COAs. Claude makes one COA per invoice line, files them in Drive, and CI Plant mails the finance team when they are ready.</span>
         {data.is_admin && (
           <Button size="sm" variant="secondary" className="ml-auto" onClick={() => setSettings(true)} title="Link the COA maker to Claude">
             <Settings2 size={13} /> {data.linked ? 'Settings' : 'Link to Claude'}
