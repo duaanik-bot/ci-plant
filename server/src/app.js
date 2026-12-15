@@ -32,6 +32,8 @@ import timeline from './routes/timeline.js';
 import logbook from './routes/logbook.js';
 import coa from './routes/coa.js';
 import coaRegister from './routes/coa-register.js';
+import coaMaker from './routes/coa-maker.js';
+import coaRobot from './routes/coa-robot.js';
 import costing from './routes/costing.js';
 import enquiries from './routes/enquiries.js';
 import artworkRegister from './routes/artwork-register.js';
@@ -106,6 +108,8 @@ app.use('/api', artworkRobot);
 app.use('/api', artworkExport);
 // Google's way back after an admin connects a desk mailbox's Gmail (signed state, no login token on that redirect).
 app.use('/api', gmailLink);
+// The COA maker's cloud run, with the one-time pass its start carried, not a login (routes/coa-robot.js).
+app.use('/api', coaRobot);
 app.use('/api', requireAuth);         // everything below needs a token
 app.use('/api', heartbeatMiddleware); // keeps the browsers' change feed provably alive
 // The modules ticked for a login in Masters → Users hold on the server too: a
@@ -139,6 +143,7 @@ app.use('/api', shadecards);
 app.use('/api', timeline);
 app.use('/api', logbook);
 app.use('/api', coa);
+app.use('/api', coaMaker);      // COA maker — staff upload invoices, Claude makes the COAs
 app.use('/api', coaRegister);   // COA Register — the Drive register, mirrored in
 app.use('/api', costing);       // Costing — new-product costing, Size Library, bulk batches (tick-only)
 app.use('/api', enquiries);     // Enquiry desk — mailbox enquiries → costing → final price → quotation (Costing tick)

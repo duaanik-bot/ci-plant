@@ -7,7 +7,9 @@
 // writes here are drafts.create and drafts.update, and ONE send — sendToOwnMailboxes, to the company's own mailboxes
 // only: the order sheet (owner, 12 Nov 2026: it "will directly shoot to mppchd@gmail.com", not a draft) and the artwork
 // "done by the system" notice (17 Nov 2026). It builds that mail itself, to one or two company addresses read from the
-// database (no Cc, no Bcc). gmail-link.test.js fails the build on any other send.
+// database (no Cc, no Bcc). And the COA maker's "COAs are ready" mail (owner, 15 Dec 2026), sendToStaff: to ONE CI Plant
+// login's own e-mail, read by the user's id, with the business mailbox copied. gmail-link.test.js fails the build on any
+// other send.
 // A person checks every customer draft and presses Send in Gmail.
 // Permission: gmail.compose (make, change and send drafts) + gmail.readonly. Until 18 Nov 2026 the second was
 // gmail.metadata (headers only); the owner then asked to see the whole artwork mail trail in CI Plant ("the whole mail,
@@ -278,6 +280,26 @@ export async function sendToOwnMailboxes(token, { from, to, subject, text, html,
   const raw = rawOf(buildMime({ from, to: list, subject, text, html, attachments }));
   const m = await gmailCall(token, 'POST', '/messages/send', { raw });
   return { message_id: m.id || null, thread_id: m.threadId || null };
+}
+// The COA maker's "COAs are ready" mail (owner, 15 Dec 2026: from mppchd, to the person who uploaded the invoices, with
+// mppchd copied). To: the login e-mail of ONE active CI Plant user, read here by the user's id; Cc: the business mailbox,
+// read here too — never an address from a request, an invoice or the cloud run. No Bcc, no attachment (the mail carries
+// the Drive link; the PDFs are downloaded in CI Plant). A login whose e-mail is not a plain address is left out, and the
+// mail goes to the business mailbox alone. Used only by coa-maker.js; gmail-link.test.js fails the build on any other caller.
+async function staffAndCompany(userId) {
+  const { q } = await import('./db.js');
+  const [user] = await q(`SELECT email FROM users WHERE id = $1 AND active = 1`, [userId]);
+  const [biz] = await q(`SELECT email FROM enquiry_mailboxes WHERE key = 'business'`);
+  return { staff: String(user?.email ?? '').trim().toLowerCase(), company: String(biz?.email ?? '').trim().toLowerCase() };
+}
+export async function sendToStaff(token, { from, userId, subject, text, html, staffReader = staffAndCompany }) {
+  const { staff, company } = await staffReader(userId);
+  if (!COMPANY_ADDRESS.test(company)) throw gmailError('No business mailbox address to send the COA mail from — set it in the desk settings.', 409);
+  const to = COMPANY_ADDRESS.test(staff) && staff !== company ? [staff] : [company];
+  const cc = to[0] === company ? [] : [company];
+  const raw = rawOf(buildMime({ from, to, cc, subject, text, html }));
+  const m = await gmailCall(token, 'POST', '/messages/send', { raw });
+  return { message_id: m.id || null, thread_id: m.threadId || null, to: [...to, ...cc] };
 }
 export async function sendToCompany(token, { from, company, subject, text, html, attachments = [], ownAddresses }) {
   if (Array.isArray(company)) throw gmailError('No company mailbox address to send the order sheet to — set the business mailbox in the desk settings.', 409);

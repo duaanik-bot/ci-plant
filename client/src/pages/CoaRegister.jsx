@@ -10,6 +10,7 @@ import useFallbackRefresh from '../lib/useFallbackRefresh.js';
 import { Button, DataTable, KpiCard, Modal, PageHeader, ResetFilters, rowMatches, useFilterReset, useToast } from '../components/ui.jsx';
 import { FilterChip, FilterGroup, FilterRail } from '../components/FilterChip.jsx';
 import { AlertTriangle, Building2, Download, FileCheck2, FileWarning, Lock, ReceiptText } from 'lucide-react';
+import CoaMaker from '../components/coa/CoaMaker.jsx';
 
 const pdfUrl = (no, download) => `/api/coa-register/${encodeURIComponent(no)}/pdf${download ? '?download=1' : ''}`;
 async function fetchPdf(no, download = false) {
@@ -194,6 +195,8 @@ export default function CoaRegister() {
       <PageHeader title="COA Register"
         subtitle={<>Every Certificate of Analysis issued, as filed in Drive (mppchd › COLOUR IMPRESSION › COA). Click a COA No. or product to open it.
           {lastSync && <> Last synced {fmt.dt(lastSync)}.</>}</>} />
+
+      <CoaMaker />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <KpiCard icon={FileCheck2} label="COAs" value={fmt.num(rows.length)} />
