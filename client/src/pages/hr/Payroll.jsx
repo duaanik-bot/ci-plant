@@ -2229,8 +2229,9 @@ function ApprovalDialog({ month, action, picked, refusal, onClose, onDone }) {
 // Advances paid this month, person by person (owner, 2026-11-26): on the People view, from the entry sheet, so the
 // list is there as soon as the advances are entered — before the month's sheet is imported and the run worked out.
 // Grouped by pay channel with a subtotal each, and the month's total.
+// Starts collapsed (owner, 2026-12-15): only the header line with the count and total shows until Show is clicked.
 function AdvancesList({ rows: all, total, channelLabel, pending, month, search = '', showSplit = false }) {
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   // The payroll's one search applies here too.
   const t = String(search || '').trim().toLowerCase();
   const rows = t ? all.filter(r => `${r.name} ${r.code} ${r.department} ${r.channel} ${channelLabel(r.channel)}`.toLowerCase().includes(t)) : all;
