@@ -8,6 +8,9 @@
 //   POST   /coa-maker/jobs/:id/retry          start Claude again for a job whose start failed or never took
 //   POST   /coa-maker/jobs/:id/cancel         stop a job before it is done (the run's later writes are refused)
 //   POST   /coa-maker/jobs/:id/mail           send the ready mail again (admin)
+//   POST   /coa-maker/jobs/:id/archive        Move to register: file a finished job off the panel (nothing deleted)
+//   POST   /coa-maker/jobs/:id/unarchive      put a filed job back on the panel
+//   GET    /coa-maker?filed=1                 the filed jobs, newest filed first
 //   GET    /coa-maker/jobs/:id/coas/:no/pdf   one COA (inline; ?download=1 as a download)
 //   GET    /coa-maker/jobs/:id/zip            all the job's COAs as one ZIP
 //   GET    /coa-maker/settings                the routine link (admin; the token only as its last four characters)
@@ -68,6 +71,7 @@ const view = (job, invoices, coas, u) => ({
   claimed_at: job.claimed_at, finished_at: job.finished_at, fire_status: job.fire_status, fire_error: job.fire_error,
   fired_at: job.fired_at, folders: job.folders || [], summary: job.summary, error: job.error,
   mail_status: job.mail_status, mail_to: job.mail_to, mail_error: job.mail_error, mailed_at: job.mailed_at,
+  archived_at: job.archived_at, archived_by: job.archived_by,
   session_url: u.role === 'admin' ? job.session_url : undefined,
   invoices, coas, can_download: mayDownloadJob(u, job),
 });
@@ -75,8 +79,15 @@ const view = (job, invoices, coas, u) => ({
 r.get('/coa-maker', async (req, res, next) => {
   try {
     await releaseStale();
-    const jobs = await q(`SELECT * FROM coa_jobs WHERE created_at > now() - interval '30 days' AND status <> 'cancelled'
-                            OR (status = 'cancelled' AND created_at > now() - interval '2 days') ORDER BY id DESC LIMIT 50`);
+    const filed = String(req.query.filed ?? '') === '1';
+    // the panel shows the jobs not yet moved to the register; "Filed jobs" shows the ones that were
+    const jobs = filed
+      ? await q(`SELECT * FROM coa_jobs WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, id DESC LIMIT 50`)
+      : await q(`SELECT * FROM coa_jobs WHERE archived_at IS NULL
+                   AND ((created_at > now() - interval '30 days' AND status <> 'cancelled')
+                     OR (status = 'cancelled' AND created_at > now() - interval '2 days'))
+                 ORDER BY id DESC LIMIT 50`);
+    const nFiled = filed ? jobs.length : (await one(`SELECT count(*)::int AS n FROM coa_jobs WHERE archived_at IS NOT NULL`)).n;
     const ids = jobs.map(j => j.id);
     const invoices = ids.length ? await q(`SELECT id, job_id, file_name, size_bytes, drive_file_id, drive_error, created_at
                                              FROM coa_job_invoices WHERE job_id = ANY($1::int[]) ORDER BY id`, [ids]) : [];
@@ -86,7 +97,7 @@ r.get('/coa-maker', async (req, res, next) => {
     res.json({
       jobs: jobs.map(j => view(j, invoices.filter(i => i.job_id === j.id), coas.filter(c => c.job_id === j.id), req.login)),
       linked: linked(cfg), is_admin: req.login.role === 'admin', me: req.login.id,
-      max_invoices: MAX_INVOICES,
+      max_invoices: MAX_INVOICES, filed, filed_count: nFiled,
     });
   } catch (e) {
     if (MISSING.has(e?.code)) return res.status(503).json({ error: 'The COA maker is not set up on this database yet (migration coa_maker).' });
@@ -198,6 +209,34 @@ r.post('/coa-maker/jobs/:id/mail', adminOnly, async (req, res, next) => {
     if (job.status !== 'done') return res.status(409).json({ error: 'The job is not done yet.' });
     await q(`UPDATE coa_jobs SET mail_status = 'waiting', mail_error = NULL WHERE id = $1 AND mail_status <> 'sending'`, [job.id]);
     res.json({ ok: true, mail: await sendReadyMailsSoft({ appUrl: `${req.protocol}://${req.get('host')}` }) });
+  } catch (e) { next(e); }
+});
+
+// Move to register (owner, 15 Dec 2026: clear a done job off the panel so it is free for the next run). Only a job that
+// has finished — done, failed or cancelled — and only by the person who uploaded it or an admin. Nothing is deleted:
+// the job, its invoices, its COA PDFs and the Drive files stay; the COAs are already in coa_register.
+const FINISHED = ['done', 'failed', 'cancelled'];
+r.post('/coa-maker/jobs/:id/archive', async (req, res, next) => {
+  try {
+    const job = await jobOf(req.params.id);
+    if (job.queued_by !== req.login.id && req.login.role !== 'admin') return refuse(res, 'This job is someone else\'s.');
+    if (!FINISHED.includes(job.status)) return res.status(409).json({ error: `${jobLabel(job.id)} is not finished yet.` });
+    const out = await one(`UPDATE coa_jobs SET archived_at = now(), archived_by = $2
+                            WHERE id = $1 AND archived_at IS NULL AND status = ANY($3) RETURNING id`, [job.id, req.login.name, FINISHED]);
+    if (out) await audit('coa_job', job.id, 'archive', `${jobLabel(job.id)} moved to the register`, q, req.login.name).catch(() => {});
+    const coas = await q('SELECT coa_no, invoice_no FROM coa_job_coas WHERE job_id = $1 ORDER BY coa_no', [job.id]);
+    res.json({ ok: true, label: jobLabel(job.id), coa_nos: coas.map(c => c.coa_no),
+      invoices: [...new Set(coas.map(c => c.invoice_no).filter(Boolean))] });
+  } catch (e) { next(e); }
+});
+
+r.post('/coa-maker/jobs/:id/unarchive', async (req, res, next) => {
+  try {
+    const job = await jobOf(req.params.id);
+    if (job.queued_by !== req.login.id && req.login.role !== 'admin') return refuse(res, 'This job is someone else\'s.');
+    const out = await one('UPDATE coa_jobs SET archived_at = NULL, archived_by = NULL WHERE id = $1 AND archived_at IS NOT NULL RETURNING id', [job.id]);
+    if (out) await audit('coa_job', job.id, 'unarchive', `${jobLabel(job.id)} back on the COA maker panel`, q, req.login.name).catch(() => {});
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 

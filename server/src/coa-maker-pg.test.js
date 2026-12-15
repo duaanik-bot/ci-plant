@@ -262,4 +262,45 @@ describe('COA maker — through the real app', {
     const row = await db.one('SELECT status FROM coa_jobs WHERE id = $1', [job2]);
     assert.equal(row.status, 'cancelled');
   });
+  test('Move to register files a finished job off the panel, deletes nothing, and Back to panel undoes it', async () => {
+    // not finished yet → refused; someone else's → refused
+    const fresh = (await call('qc', 'POST', '/coa-maker/jobs')).body.id;
+    assert.equal((await call('qc', 'POST', `/coa-maker/jobs/${fresh}/archive`)).status, 409, 'an unfinished job stays');
+    assert.equal((await call('viewer', 'POST', `/coa-maker/jobs/${job1}/archive`)).status, 403, 'only the uploader or an admin');
+
+    const before = await db.one('SELECT (SELECT count(*) FROM coa_job_coas WHERE job_id = $1)::int AS coas, (SELECT count(*) FROM coa_job_invoices WHERE job_id = $1)::int AS invs', [job1]);
+    const r = await call('qc', 'POST', `/coa-maker/jobs/${job1}/archive`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(r.body.coa_nos, ['CI-COA-0201', 'CI-COA-0202']);
+    assert.deepEqual(r.body.invoices, ['CI/26-27/0650'], 'the page searches the register for these');
+    assert.equal((await call('qc', 'POST', `/coa-maker/jobs/${job1}/archive`)).status, 200, 'filing twice is harmless');
+
+    const panel = (await call('qc', 'GET', '/coa-maker')).body;
+    assert.ok(!panel.jobs.some(j => j.id === job1), 'off the panel');
+    assert.equal(panel.filed_count, 1);
+    const filedList = (await call('qc', 'GET', '/coa-maker?filed=1')).body;
+    assert.deepEqual(filedList.jobs.map(j => j.id), [job1]);
+    assert.equal(filedList.jobs[0].archived_by, 'Coa qc');
+    assert.ok(filedList.jobs[0].archived_at);
+
+    const after = await db.one('SELECT status, (SELECT count(*) FROM coa_job_coas WHERE job_id = $1)::int AS coas, (SELECT count(*) FROM coa_job_invoices WHERE job_id = $1)::int AS invs FROM coa_jobs WHERE id = $1', [job1]);
+    assert.equal(after.status, 'done', 'the job row stays as it was');
+    assert.equal(after.coas, before.coas);
+    assert.equal(after.invs, before.invs);
+    assert.equal((await call('qc', 'GET', `/coa-maker/jobs/${job1}/zip`)).status, 200, 'a filed job still downloads');
+
+    // a new run is never blocked by an old one: invoices go on the open job as before
+    const ok = await call('qc', 'POST', `/coa-maker/jobs/${fresh}/invoices`, file(pdf('new invoice'), 'Sales_CI_26-27_0700.pdf'));
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+
+    // a cancelled job is dismissed the same way
+    assert.equal((await call('qc', 'POST', `/coa-maker/jobs/${job2}/archive`)).status, 200);
+
+    // Back to panel
+    assert.equal((await call('viewer', 'POST', `/coa-maker/jobs/${job1}/unarchive`)).status, 403);
+    assert.equal((await call('admin', 'POST', `/coa-maker/jobs/${job1}/unarchive`)).status, 200);
+    const again = (await call('qc', 'GET', '/coa-maker')).body;
+    assert.ok(again.jobs.some(j => j.id === job1 && !j.archived_at), 'back on the panel');
+    assert.equal(again.filed_count, 1, 'only the dismissed cancelled job is still filed');
+  });
 });

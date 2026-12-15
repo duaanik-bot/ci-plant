@@ -105,6 +105,7 @@ export default function CoaRegister() {
   const [customer, setCustomer] = useState('all');
   const [open, setOpen] = useState(null);
   const [saving, setSaving] = useState(null);
+  const tableTop = useRef(null);
 
   const load = () => api.get('/coa-register')
     .then(d => { setData(d); setLoadError(false); setLoaded(true); })
@@ -196,7 +197,12 @@ export default function CoaRegister() {
         subtitle={<>Every Certificate of Analysis issued, as filed in Drive (mppchd › COLOUR IMPRESSION › COA). Click a COA No. or product to open it.
           {lastSync && <> Last synced {fmt.dt(lastSync)}.</>}</>} />
 
-      <CoaMaker />
+      <CoaMaker onFiled={out => {
+        // a job moved to the register: show its COAs in the table below (they are already in coa_register)
+        if (out.invoices?.length === 1) { setCustomer('all'); setQ(out.invoices[0]); }
+        load();
+        setTimeout(() => tableTop.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+      }} />
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
         <KpiCard icon={FileCheck2} label="COAs" value={fmt.num(rows.length)} />
@@ -204,6 +210,7 @@ export default function CoaRegister() {
         <KpiCard icon={Building2} label="Customers" value={fmt.num(customers.length)} />
       </div>
 
+      <div ref={tableTop} className="scroll-mt-4" />
       <FilterRail className="mb-3 mt-4">
         {customers.length > 1 && (
           <FilterGroup label="Customer" divider={false}>

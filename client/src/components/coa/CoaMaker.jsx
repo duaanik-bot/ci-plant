@@ -1,13 +1,16 @@
 // COA maker — on the COA Register page. Staff add the Tally sales-invoice PDFs and press Make COAs; Claude makes the
 // COAs in the cloud exactly as the COA skill always has (server coa-maker.js), and the bar shows how far it has got.
-// When it is done: every COA one by one, all of them as one ZIP, and the Drive folder. The uploader is mailed too.
+// When it is done: every COA one by one, all of them as one ZIP, and the Drive folder; the finance team is mailed.
+// Move to register files a finished job off the panel (nothing is deleted) so the panel is free for the next run;
+// Filed jobs shows them again.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, auth, fmt } from '../../api.js';
 import useFallbackRefresh from '../../lib/useFallbackRefresh.js';
 import { Button, Field, Input, Modal, useToast } from '../ui.jsx';
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileArchive, FilePlus2, FileText, Loader2, Mail, RotateCcw, Settings2, Sparkles, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, CheckCircle2, Download, ExternalLink, FileArchive, FilePlus2, FileText, Loader2, Mail, RotateCcw, Settings2, Sparkles, Trash2, X } from 'lucide-react';
 
 const ACTIVE = new Set(['queued', 'working']);
+const FINISHED = new Set(['done', 'failed', 'cancelled']);
 const kb = n => `${Math.max(1, Math.round((n || 0) / 1024))} KB`;
 
 async function fetchBlob(url) {
@@ -120,7 +123,7 @@ function SettingsModal({ open, onClose, onSaved }) {
   );
 }
 
-function JobCard({ job, me, isAdmin, onChange }) {
+function JobCard({ job, me, isAdmin, onChange, onFiled }) {
   const toast = useToast();
   const [busy, setBusy] = useState(null);
   const s = stateLine(job);
@@ -158,6 +161,25 @@ function JobCard({ job, me, isAdmin, onChange }) {
           {canRetry && mine && (
             <Button size="sm" variant="secondary" onClick={() => act('retry', () => api.post(`/coa-maker/jobs/${job.id}/retry`))} disabled={!!busy}>
               <RotateCcw size={13} /> Retry
+            </Button>
+          )}
+          {FINISHED.has(job.status) && mine && !job.archived_at && (
+            <Button size="sm" variant="secondary" disabled={!!busy}
+              title={job.status === 'done' ? 'Clear this job off the panel — its COAs stay in the register below, nothing is deleted' : 'Clear this job off the panel — nothing is deleted'}
+              onClick={() => act('archive', async () => {
+                const out = await api.post(`/coa-maker/jobs/${job.id}/archive`);
+                if (job.status === 'done') {
+                  toast.success(`${out.label} moved to the register — ${out.coa_nos.length} COA${out.coa_nos.length === 1 ? '' : 's'} in the table below.`);
+                  onFiled?.(out);
+                } else toast.success(`${out.label} cleared from the panel.`);
+              })}>
+              <Archive size={13} /> {job.status === 'done' ? 'Move to register' : 'Dismiss'}
+            </Button>
+          )}
+          {job.archived_at && mine && (
+            <Button size="sm" variant="secondary" disabled={!!busy} title="Show this job on the panel again"
+              onClick={() => act('unarchive', () => api.post(`/coa-maker/jobs/${job.id}/unarchive`))}>
+              <ArchiveRestore size={13} /> Back to panel
             </Button>
           )}
           {ACTIVE.has(job.status) && mine && (
@@ -208,6 +230,11 @@ function JobCard({ job, me, isAdmin, onChange }) {
         </div>
       )}
       {job.status === 'done' && job.summary && <div className="mt-2 whitespace-pre-line text-[11px] text-slate-500">{job.summary}</div>}
+      {job.archived_at && (
+        <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-400">
+          <Archive size={11} /> Moved to the register{job.archived_by ? ` by ${job.archived_by}` : ''}, {fmt.dt(job.archived_at)}
+        </div>
+      )}
       {isAdmin && job.session_url && ACTIVE.has(job.status) && (
         <a href={job.session_url} target="_blank" rel="noreferrer" className="mt-1 inline-block text-[11px] font-semibold text-brand-600 hover:underline">Watch the run in Claude</a>
       )}
@@ -215,7 +242,7 @@ function JobCard({ job, me, isAdmin, onChange }) {
   );
 }
 
-export default function CoaMaker() {
+export default function CoaMaker({ onFiled }) {
   const toast = useToast();
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -224,6 +251,7 @@ export default function CoaMaker() {
   const [starting, setStarting] = useState(false);
   const [settings, setSettings] = useState(false);
   const [drag, setDrag] = useState(false);
+  const [filed, setFiled] = useState(null);           // the filed jobs, while "Filed jobs" is open
   const input = useRef(null);
 
   const load = useCallback(() => api.get('/coa-maker')
@@ -233,6 +261,8 @@ export default function CoaMaker() {
       setDraft(open ? { id: open.id, invoices: open.invoices } : null);
     })
     .catch(e => setError(e.message)), []);
+  const loadFiled = useCallback(() => api.get('/coa-maker?filed=1').then(d => setFiled(d.jobs)).catch(e => toast.error(e.message)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const reload = useCallback(async () => { await load(); if (filed) await loadFiled(); }, [load, loadFiled, filed]);
   const running = !!data?.jobs.some(j => ACTIVE.has(j.status));
   // fast while a job runs (the bar), slow otherwise
   useFallbackRefresh(load, { intervalMs: running ? 4000 : 60000 });
@@ -324,7 +354,21 @@ export default function CoaMaker() {
 
       {jobs.length > 0 && (
         <div className="mt-3 space-y-2">
-          {jobs.slice(0, 8).map(j => <JobCard key={j.id} job={j} me={data.me} isAdmin={data.is_admin} onChange={load} />)}
+          {jobs.slice(0, 8).map(j => <JobCard key={j.id} job={j} me={data.me} isAdmin={data.is_admin} onChange={reload} onFiled={onFiled} />)}
+        </div>
+      )}
+      {(data.filed_count > 0 || filed) && (
+        <div className="mt-3">
+          <button type="button" className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:underline"
+            onClick={() => (filed ? setFiled(null) : loadFiled())}>
+            <Archive size={12} /> {filed ? 'Hide filed jobs' : `Filed jobs (${data.filed_count})`}
+          </button>
+          {filed && (
+            <div className="mt-2 space-y-2">
+              {filed.length === 0 && <div className="text-xs text-slate-400">No filed jobs.</div>}
+              {filed.map(j => <JobCard key={j.id} job={j} me={data.me} isAdmin={data.is_admin} onChange={reload} />)}
+            </div>
+          )}
         </div>
       )}
       <SettingsModal open={settings} onClose={() => setSettings(false)} onSaved={load} />

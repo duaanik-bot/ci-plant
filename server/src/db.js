@@ -2926,6 +2926,8 @@ ALTER TABLE coas ADD COLUMN IF NOT EXISTS gsm INTEGER;
   // COA maker (15 Dec 2026): staff upload invoices, Claude makes the COAs in the cloud — coa_jobs and its invoices and
   // COAs. New tables only, no foreign key onto any ERP table; idempotent.
   await pool.query(migration('20261215120000_coa_maker.sql'));
+  // COA maker "Move to register": a done job is filed off the panel (archived_at), nothing deleted.
+  await pool.query(migration('20261215180000_coa_job_archive.sql'));
 
   // Finance ledger core — the thirteen fin_* tables: books, years, months,
   // groups, ledgers, vouchers, access, rules, audit, Tally import. New tables
