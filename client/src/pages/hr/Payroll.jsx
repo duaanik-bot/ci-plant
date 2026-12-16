@@ -1087,8 +1087,9 @@ export default function Payroll({ level }) {
           ? <span className="whitespace-nowrap text-[11px] font-bold text-[#515154]">{r.approvedN} approved</span>
           : (
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              {LIVE_CHANGE.has(changeBy.get(String(r.id))?.status) ? <ChangePill change={changeBy.get(String(r.id))} /> : <ApprovalPill line={r.line} />}
-              {approvable && canApprove && r.approval !== 'approved' && owes(r.line) && !LIVE_CHANGE.has(changeBy.get(String(r.id))?.status) && (
+              <ApprovalPill line={r.line} />
+              <ChangePill change={changeBy.get(String(r.id))} />
+              {approvable && canApprove && r.approval !== 'approved' && owes(r.line) && (
                 <button type="button" disabled={rowBusy === r.id} onClick={e => { e.stopPropagation(); approveOne(r); }}
                   title={`Approve ${r.name} for payment`}
                   className="rounded-full bg-[#007AFF] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#0064D2] disabled:opacity-50">
@@ -1484,7 +1485,7 @@ export default function Payroll({ level }) {
             )}
             {/* Accounts too (owner, 2026-11-20): send back, approve, finalise and unlock the month. */}
             {(status === 'submitted' || status === 'approved') && canRunMonth && (
-              <Button variant="secondary" onClick={() => setDialog({ kind: 'sendback' })}><CornerUpLeft size={14} /> Send back</Button>
+              <Button variant="secondary" onClick={() => setDialog({ kind: 'sendback' })}><CornerUpLeft size={14} /> Send back all</Button>
             )}
             {status === 'submitted' && canRunMonth && (
               <Button onClick={() => setDialog({ kind: 'approve' })}><ShieldCheck size={14} /> Approve</Button>
@@ -1824,6 +1825,12 @@ export default function Payroll({ level }) {
                 )}
                 <Button size="sm" onClick={() => setDialog({ kind: 'status', status: 'paid' })} disabled={!approvable || !picked.some(r => r.approval === 'approved')}
                   title={!approvable ? 'A line can be marked paid once the month is submitted' : picked.some(r => r.approval === 'approved') ? 'Mark the ticked approved people paid' : 'Only approved people can be marked paid'}>Mark paid</Button>
+                {(status === 'submitted' || status === 'approved') && (
+                  <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: 'sendback-people', people: picked })}
+                    title="Open only the ticked people for correction. The rest of the list stays as it is">
+                    <CornerUpLeft size={13} /> Send back ({picked.length})
+                  </Button>
+                )}
                 <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: 'status', status: 'on_hold' })}>Put on hold</Button>
                 <Button size="sm" variant="secondary" onClick={() => setDialog({ kind: 'status', status: 'pending' })}>Mark unpaid</Button>
                 {canPay && (
@@ -1940,6 +1947,18 @@ export default function Payroll({ level }) {
       )}
       {dialog?.kind === 'unfinalise' && <UnfinaliseDialog month={month} refusal={refusal} onClose={() => setDialog(null)}
         onDone={async () => { toast.success(`${monthLabel(month)} unlocked — back to approved`); await load(); }} />}
+      {dialog?.kind === 'sendback-people' && (
+        <SendBackPeopleDialog month={month} people={dialog.people} changeBy={changeBy} refusal={refusal} onClose={() => setDialog(null)}
+          onDone={async res => {
+            setDialog(null);
+            const n = list(res?.changed).length;
+            const left = list(res?.skipped);
+            if (n) toast.success(`${plural(n, 'person', 'people')} sent back. Open each name to correct the entries`);
+            if (left.length) toast.info(`Not sent back: ${left.slice(0, 3).map(s => `${nameOf(s.person_id)} (${s.reason})`).join('; ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}`);
+            setSelected(new Set());
+            await load();
+          }} />
+      )}
       {dialog?.kind === 'sendback' && <SendBackDialog month={month} refusal={refusal} onClose={() => setDialog(null)}
         onDone={async () => { toast.success(`${monthLabel(month)} sent back to draft`); await load(); }} />}
       {dialog?.kind === 'finalise' && (
@@ -2086,16 +2105,38 @@ export default function Payroll({ level }) {
   );
 }
 
-const LIVE_CHANGE = new Set(['open', 'pending']);
+// The ticked people only: they open for correction, the rest of the month stays submitted / approved.
+function SendBackPeopleDialog({ month, people, changeBy, refusal, onClose, onDone }) {
+  const [reason, setReason] = useState('');
+  const why = r => (r.payment === 'paid' ? 'already paid, mark unpaid first'
+    : { open: 'already sent back', pending: 'a change is waiting for the MD' }[changeBy.get(String(r.id))?.status] ?? null);
+  const go = people.filter(r => !why(r));
+  const skip = people.filter(why);
+  return (
+    <ActionDialog title={`Send back ${plural(go.length, 'person', 'people')}`} confirmLabel={`Send back (${go.length})`} refusal={refusal}
+      disabled={!go.length || !reason.trim()} onClose={onClose}
+      onConfirm={async () => { await onDone(await hrApi.sendBackLines(month, go.map(r => toId(r.id)), reason.trim())); }}>
+      <p>{go.length ? <><b>{go.slice(0, 8).map(r => r.name).join(', ')}{go.length > 8 ? ` and ${go.length - 8} more` : ''}</b> can then be corrected. Everyone else in {monthLabel(month)} stays as they are, and payment is not held.</> : 'None of the ticked people can be sent back.'}</p>
+      {skip.length > 0 && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          Left out ({skip.length}): {skip.slice(0, 8).map(r => `${r.name} (${why(r)})`).join('; ')}{skip.length > 8 ? `; and ${skip.length - 8} more` : ''}.
+        </p>
+      )}
+      <Field label="Why they are sent back" required>
+        <Textarea value={reason} maxLength={400} onChange={e => setReason(e.target.value)} />
+      </Field>
+    </ActionDialog>
+  );
+}
 
 function SendBackDialog({ month, refusal, onClose, onDone }) {
   const [reason, setReason] = useState('');
   return (
-    <ActionDialog title={`Send ${monthLabel(month)} back to draft`} confirmLabel="Send back" variant="danger" refusal={refusal}
+    <ActionDialog title={`Send ${monthLabel(month)} back to draft`} confirmLabel="Send back all" variant="danger" refusal={refusal}
       disabled={!reason.trim()} onClose={onClose}
       onConfirm={async () => { await hrApi.sendBackRun(month, reason.trim()); await onDone(); }}>
       <p>The <b>whole list</b> goes back to draft so its inputs can be changed; whoever prepared it is told why.</p>
-      <p>To change one person, close this, open their name and choose <b>Send back only this person</b>.</p>
+      <p>To change only some people, close this, tick them in the list and press <b>Send back</b> in the bar above it.</p>
       <Field label="Why it is going back" required>
         <Textarea value={reason} onChange={e => setReason(e.target.value)} />
       </Field>

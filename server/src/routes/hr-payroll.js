@@ -1549,6 +1549,41 @@ r.post('/hr/runs/:month/lines/:personId/send-back', requireHr('accounts'), async
   } catch (e) { next(e); }
 });
 
+// The ticked people sent back together (owner, 2026-12-16): POST …/lines/send-back {person_ids, reason}. One transaction; someone
+// who cannot be (already paid, already sent back or waiting, not in the month) is left as they are and listed in `skipped`.
+r.post('/hr/runs/:month/lines/send-back', requireHr('accounts'), async (req, res, next) => {
+  try {
+    const month = monthOf(req.params.month);
+    const body = bodyOf(req);
+    const ids = idListOf(body.person_ids, 'person_ids');
+    if (!ids || !ids.length) throw bad('Choose at least one person');
+    assertPayVisible(req, ids);
+    const reason = textOf(body.reason, 'The reason', 400);
+    if (!reason) throw bad('Say why they are being sent back: the reason is kept with each change');
+    res.json(await tx(async (qc) => {
+      const run = await lockRunOf(qc, month);
+      await refuseClosedMonth(qc, month, 'corrected');
+      const inputs = new Map((await qc(
+        `SELECT id, person_id, ${INPUT_EXACT} FROM hr.run_inputs WHERE run_id = $1 AND person_id = ANY($2::int[]) ORDER BY person_id FOR UPDATE`,
+        [run.id, ids])).map((i) => [i.person_id, i]));
+      const changed = [];
+      const skipped = [];
+      for (const personId of ids) {
+        const before = inputs.get(personId);
+        if (!before) { skipped.push({ person_id: personId, reason: `Not in ${monthLabel(month)}` }); continue; }
+        try {
+          await sendBackLine(qc, req, { run, personId, reason, before: { ...inputRowOf(personId, before), source: before.source } });
+          changed.push(personId);
+        } catch (e) {                          // both are refused before anything is written for the person
+          if (e.body?.code !== 'LINE_PAID' && e.body?.code !== 'LINE_CHANGE_LIVE') throw e;
+          skipped.push({ person_id: personId, reason: e.message });
+        }
+      }
+      return { changed, skipped };
+    }));
+  } catch (e) { next(e); }
+});
+
 r.post('/hr/runs/:month/lines/:personId/send-back/cancel', requireHr('accounts'), async (req, res, next) => {
   try {
     const month = monthOf(req.params.month);
@@ -1590,7 +1625,7 @@ r.post('/hr/line-changes/:id/decide', requireHr('admin'), async (req, res, next)
         run, change, action, note,
         restore: () => qc(UPSERT_INPUTS, [run.id, change.before.source ?? 'manual', userIdOf(req), jsonForPg([inputRowOf(change.person_id, change.before)])]),
       });
-      return { id, person_id: change.person_id, month: run.month, status: done.status, left_unapproved: done.left_unapproved };
+      return { id, person_id: change.person_id, month: run.month, status: done.status };
     }));
   } catch (e) { next(e); }
 });
@@ -2354,9 +2389,6 @@ r.post('/hr/runs/:month/lines/approval', requireHr('approver'), async (req, res,
         throw fail(409, `${monthLabel(month)} is still a draft: submit it first, then approve people for payment — `
           + 'a draft can still be recalculated, so its amounts are not fixed yet', 'RUN_NOT_APPROVED', { status: run.status });
       }
-      const live = new Map((target === 'approved' ? await qc(
-        `SELECT person_id, status FROM hr.line_changes WHERE run_id = $1 AND status IN ('open', 'pending')`, [run.id]) : [])
-        .map((c) => [c.person_id, c.status]));
       const lines = await qc(
         `SELECT id, person_id, payment_status, approval_status, approved_by, approved_at, approval_note,
                 payable::text AS payable
@@ -2371,11 +2403,6 @@ r.post('/hr/runs/:month/lines/approval', requireHr('approver'), async (req, res,
         const line = byPerson.get(id);
         if (!line) { skipped.push({ person_id: id, reason: `No line for this person in ${monthLabel(month)}` }); continue; }
         if (line.approval_status === target) { unchanged.push(id); continue; }
-        if (live.has(id)) {
-          skipped.push({ person_id: id, reason: live.get(id) === 'open' ? 'Sent back and being corrected'
-            : 'A change is waiting for the MD: approve or reject the change first' });
-          continue;
-        }
         if (target === 'approved') {
           const due = line.payable === null ? null : paiseOf(line.payable);
           if (due === null || due < 0n) { skipped.push({ person_id: id, reason: 'Nothing to pay on this line' }); continue; }

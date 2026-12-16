@@ -33,7 +33,7 @@ import {
 } from 'lucide-react';
 import { Button, Checkbox, ConfirmDialog, Field, Input, Modal, Select, Textarea, useToast } from '../../components/ui.jsx';
 import { fmt } from '../../api.js';
-import { ChangePill, ChangeTable, DecideButtons } from './lineChanges.jsx';
+import { ChangePill, ChangeTable, DecideButtons, PaidNote } from './lineChanges.jsx';
 import { hrApi, hrRestricted, inr2, levelAtLeast, monthLabel } from '../../lib/hr.js';
 import { InlineError, StatusPill, parseNum, refusalText } from './PersonDrawer.jsx';
 import PayStaffModal, { PersonLedger } from './PayStaffModal.jsx';
@@ -959,7 +959,7 @@ function SendBackBox({ month, personId, status, line, change, level, onChanged }
     return (
       <div className={`${box} border-amber-200 bg-amber-50 text-amber-950`}>
         <p><b>Only this person is sent back</b> by {change.opened_by_name || 'someone'}: “{change.reason}”. Correct the fields below and save.
-          {level === 'admin' ? ' Your change stands at once.' : ' The MD is then asked to approve it.'} They cannot be paid until this is finished.</p>
+          {level === 'admin' ? ' Your change stands at once.' : ' The MD is then asked to approve it.'} Payment is not held.</p>
         <InlineError message={error} />
         <Button className="mt-2" size="sm" variant="secondary" disabled={busy}
           onClick={() => run(() => hrApi.cancelSendBackLine(month, personId), 'Send-back cancelled. Nothing was changed')}>Cancel send-back</Button>
@@ -969,11 +969,11 @@ function SendBackBox({ month, personId, status, line, change, level, onChanged }
   if (change?.status === 'pending') {
     return (
       <div className={`${box} border-violet-200 bg-violet-50 text-violet-950`}>
-        <p><b>Waiting for the MD to approve</b> this change by {change.changed_by_name || 'someone'}: “{change.change_reason}”. They cannot be paid until then.</p>
+        <p><b>Waiting for the MD to approve</b> this change by {change.changed_by_name || 'someone'}: “{change.change_reason}”. Payment is not held: they can be paid at the new figure.</p>
         <ChangeTable change={change} />
+        <PaidNote change={change} />
         {level === 'admin' && <div className="max-w-xs"><DecideButtons change={change} onDone={async res => {
           toast.success(res?.status === 'approved' ? 'Change approved' : 'Change rejected. The entries are back as they were');
-          if (res?.left_unapproved?.length) toast.info('The pay is not what was approved before: approve it for payment again');
           await onChanged?.();
         }} /></div>}
       </div>

@@ -350,7 +350,6 @@ export default function PersonCards({
   month = '', final = false, status = 'draft', onLoanChanged, onSwitched, onMaster, onPayStaff, onPersonStatus,
   changeBy = new Map(),   // one person sent back or waiting for the MD (2026-12-16), by person id
 }) {
-  const live = id => ['open', 'pending'].includes(changeBy.get(String(id))?.status);
   const nameById = useMemo(() => new Map(list(rows).map(r => [String(r.id), r.name])), [rows]);
   const approvedCount = rows.filter(x => x.approval === 'approved').length;
   // Editing a loan's instalment is open to accounts and up (2026-11-14): canSelect is the paying level.
@@ -500,11 +499,12 @@ export default function PersonCards({
                           <Figure label="Payable" value={short ? negInr(r.line.net_before_cap) : inr2(r.line.payable)} strong tone={short ? '!text-red-700' : ''}
                             sub={cover ? `+${inr2(cover.amount)} from ${nameById.get(String(cover.main_id)) || 'main a/c'}` : covers.length ? `incl. ${inr2(sumPaise(covers.map(c => c.amount)))} for sub-a/c` : undefined}
                             subTone="text-[#0064D2]" />
-                          <div className="flex w-[290px] shrink-0 items-center justify-end gap-1.5">
+                          <div className="flex w-[290px] shrink-0 flex-wrap items-center justify-end gap-1.5">
                             {r.payment !== 'pending' && <PaymentPill status={r.payment} reason={r.payment === 'on_hold' ? r.line.hold_reason || 'No reason recorded' : null} />}
                             {carried
                               ? <span title={approvalTitle(r.line)} className="whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">Carried forward</span>
-                              : live(r.id) ? <ChangePill change={changeBy.get(String(r.id))} /> : <ApprovalPill line={r.line} />}
+                              : <ApprovalPill line={r.line} />}
+                            <ChangePill change={changeBy.get(String(r.id))} />
                             {approvable && canApprove && short && !carried && (
                               <button type="button" disabled={busyId === r.id} onClick={() => onCarry(r)}
                                 title={`Carry ${r.name}'s shortfall forward to ${carryTo} as advance`}
@@ -512,7 +512,7 @@ export default function PersonCards({
                                 {busyId === r.id ? '…' : 'Carry forward'}
                               </button>
                             )}
-                            {approvable && canApprove && r.approval !== 'approved' && owes(r.line) && !live(r.id) && (
+                            {approvable && canApprove && r.approval !== 'approved' && owes(r.line) && (
                               <button type="button" disabled={busyId === r.id} onClick={() => onApprove(r)} title={`Approve ${r.name} for payment`}
                                 className="rounded-full bg-[#007AFF] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#0064D2] disabled:opacity-50">
                                 {busyId === r.id ? '…' : 'Approve'}

@@ -1,18 +1,18 @@
 // ─── One person sent back out of a submitted or approved month (owner's request 2026-12-16) ─────────────────
 // "If we want to send it back, we should be able to send only one particular person back, not the whole list."
 //
-//   sendBackLine     opens the person: their payment approval is undone, so nothing is paid on figures being corrected.
-//                    The month, and everyone else in it, stays exactly as it is.
+//   sendBackLine     opens the person's inputs. The month, and everyone else in it, stays exactly as it is.
 //   saveReopened     a correction of their inputs: only their line (with its main / sub-accounts, whose pay moves
 //                    together) is worked out again under the month's frozen policy. From an HR admin (the MD) it stands at
 //                    once; from anyone else it is 'pending' and every HR admin is told, with before → after in the bell.
-//   decideLineChange the MD's answer. Approve: it stands, and the payment approvals it took back are given again.
-//                    Reject: the inputs go back to what they were, the line is worked out again, and the approvals
-//                    are given again when the pay is what it was.
+//   decideLineChange the MD's answer. Approve: it stands. Reject: the inputs go back and the line is worked out again.
 //   cancelSendBack   an opened person with nothing changed is closed again as they were.
 //
-// While a row is open or pending the line cannot be approved for payment (routes/hr-payroll.js lines/approval), so it
-// cannot be paid, and the month cannot be finalised (hr/runs.js). Sending the whole month back to draft closes it.
+// PAYMENT IS NEVER HELD BY THIS (owner, 2026-12-16: "do not block the payment, he should be able to pay"): a line approved
+// for payment stays approved while it is open or pending, and is paid at the figure it shows. What is paid must equal what
+// is worked out, so once the line is paid nothing may move its pay: a further correction, or a rejection, first needs the
+// line marked unpaid (409 LINE_PAID). The month cannot be finalised while a row is live (hr/runs.js). Sending the whole
+// month back to draft closes it. `undone` keeps the approval the line had, for a line that was left out and comes back.
 // All of it runs in the caller's transaction, after the run's row is locked. Everything is in hr.audit_log.
 import { hrAudit } from './audit.js';
 import { levelAtLeast } from './access.js';
@@ -45,36 +45,31 @@ const linesOf = (qc, runId, ids) => qc(
   `SELECT l.id, l.person_id, l.approval_status, l.approved_by, l.approved_at, l.approval_note, l.payment_status, ${MONEY_SQL}
      FROM hr.run_lines l WHERE l.run_id = $1 AND l.person_id = ANY($2::int[]) ORDER BY l.person_id FOR UPDATE OF l`, [runId, ids]);
 
-// Takes back a line's approval for payment and returns what is needed to give it again.
-async function undoApproval(qc, req, run, line, pay, why) {
-  await qc(
-    `UPDATE hr.run_lines SET approval_status = 'unapproved', approved_by = NULL, approved_at = NULL, approval_note = $2
-      WHERE id = $1`, [line.id, why.slice(0, 500)]);
-  const was = { approved_by: line.approved_by, approved_at: line.approved_at, approval_note: line.approval_note };
-  await hrAudit(qc, req, 'run_line', line.id, 'unapprove', {
-    month: run.month, run_id: run.id, person_id: line.person_id, from: 'approved', to: 'unapproved', reason: why, via: 'person-send-back', was,
-  });
-  return { person_id: line.person_id, pay, ...was };
-}
-
-// Gives back the approvals a change took. `samePayOnly`: only where the pay is what was approved then (a rejected or
-// cancelled change); else the decider is approving the new pay. Returns the people left unapproved.
-async function giveBack(qc, req, run, undone, { samePayOnly, note }) {
-  const left = [];
-  const lines = new Map((await linesOf(qc, run.id, undone.map((u) => u.person_id))).map((l) => [l.person_id, l]));
-  for (const u of undone) {
+// A person left out of the month loses their line; when they are back in it, the payment approval it had is put back. A
+// line somebody has since unapproved on purpose (it carries their reason) is left alone.
+const OURS = /^(Sent back for correction|Pay moved by a correction): /;
+async function giveBack(qc, req, run, kept) {
+  const lines = new Map((await linesOf(qc, run.id, kept.map((u) => u.person_id))).map((l) => [l.person_id, l]));
+  for (const u of kept) {
     const line = lines.get(u.person_id);
-    if (!line || line.approval_status === 'approved') continue;
-    if (line.payable === null || line.payable.startsWith('-') || (samePayOnly && !samePay(payOf(line), u.pay))) { left.push(u.person_id); continue; }
-    await qc(
-      `UPDATE hr.run_lines SET approval_status = 'approved', approved_by = $2, approved_at = $3, approval_note = $4 WHERE id = $1`,
-      samePayOnly ? [line.id, u.approved_by, u.approved_at, u.approval_note] : [line.id, userId(req), new Date(), note]);
+    if (!line || line.approval_status === 'approved' || (line.approval_note && !OURS.test(line.approval_note))) continue;
+    if (line.payable === null || line.payable.startsWith('-')) continue;
+    await qc(`UPDATE hr.run_lines SET approval_status = 'approved', approved_by = $2, approved_at = $3, approval_note = $4 WHERE id = $1`,
+      [line.id, u.approved_by, u.approved_at, u.approval_note]);
     await hrAudit(qc, req, 'run_line', line.id, 'approve', {
-      month: run.month, run_id: run.id, person_id: u.person_id, from: 'unapproved', to: 'approved', reason: note,
+      month: run.month, run_id: run.id, person_id: u.person_id, from: 'unapproved', to: 'approved', reason: 'Back in the month: approval as it was',
       payable: line.payable, payment_status: line.payment_status, via: 'person-send-back',
     });
   }
-  return left;
+}
+
+// Paid money and worked-out money stay the same: no line already paid may have its pay moved.
+async function refusePaidMoved(qc, run, was, now, what) {
+  for (const l of was) {
+    if (l.payment_status !== 'paid' || samePay(payOf(l), payOf(now.get(l.person_id)))) continue;
+    throw fail(409, 'LINE_PAID', `${await nameOf(qc, l.person_id)} is already marked paid ₹${l.payable} in ${label(run.month)}: mark the line unpaid first, then ${what}`,
+      { person_ids: [l.person_id] });
+  }
 }
 
 const nameOf = async (qc, id) => (await qc(`SELECT coalesce(nullif(btrim(display_name), ''), name) AS name FROM hr.people WHERE id = $1`, [id]))[0]?.name ?? `#${id}`;
@@ -105,7 +100,7 @@ export async function sendBackLine(qc, req, { run, personId, before, reason }) {
   }
   const pay = payOf(line);
   const undone = line?.approval_status === 'approved'
-    ? [await undoApproval(qc, req, run, line, pay, `Sent back for correction: ${reason}`)] : [];
+    ? [{ person_id: personId, pay, approved_by: line.approved_by, approved_at: line.approved_at, approval_note: line.approval_note }] : [];
   const [change] = await qc(
     `INSERT INTO hr.line_changes (run_id, person_id, reason, opened_by, before, pay_before, undone)
      VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb) RETURNING *`,
@@ -128,22 +123,11 @@ export async function saveReopened(qc, req, { run, change, after, changes, reaso
   await recompute(qc, req, run, pid, write, reason);
 
   const now = new Map((await linesOf(qc, run.id, scope)).map((l) => [l.person_id, l]));
-  const undone = [...(change.undone ?? [])];
-  for (const l of was) {
-    const n = now.get(l.person_id);
-    if (samePay(payOf(l), payOf(n))) continue;
-    if (l.payment_status === 'paid') {
-      throw fail(409, 'LINE_PAID', `${await nameOf(qc, l.person_id)}'s pay moves with this change and is already marked paid in `
-        + `${label(run.month)}: mark that line unpaid first`, { person_ids: [l.person_id] });
-    }
-    if (l.approval_status !== 'approved' || !n) continue;
-    const back = await undoApproval(qc, req, run, l, payOf(l), `Pay moved by a correction: ${reason}`);
-    if (!undone.some((u) => u.person_id === l.person_id)) undone.push(back);
-  }
+  await refusePaidMoved(qc, run, was, now, 'change the entries');
+  if (!own) await giveBack(qc, req, run, change.undone ?? []);      // left out by an earlier save, and back again
 
   const mine = canDecide(req);
   if (!Object.keys(changes).length) {                          // typed back to what it was: nothing is left to approve
-    await giveBack(qc, req, run, undone, { samePayOnly: true, note: 'Correction taken back: entries as they were' });
     const [closed] = await qc(
       `UPDATE hr.line_changes SET status = 'cancelled', decided_by = $2, decided_at = now(), decision_note = 'Put back as it was' WHERE id = $1 RETURNING *`,
       [change.id, userId(req)]);
@@ -152,9 +136,9 @@ export async function saveReopened(qc, req, { run, change, after, changes, reaso
     return closed;
   }
   const [saved] = await qc(
-    `UPDATE hr.line_changes SET status = 'pending', after = $2::jsonb, changes = $3::jsonb, pay_after = $4::jsonb, undone = $5::jsonb,
-            change_reason = $6, changed_by = $7, changed_at = now() WHERE id = $1 RETURNING *`,
-    [change.id, JSON.stringify(after), JSON.stringify(changes), JSON.stringify(payOf(now.get(pid))), JSON.stringify(undone), reason, userId(req)]);
+    `UPDATE hr.line_changes SET status = 'pending', after = $2::jsonb, changes = $3::jsonb, pay_after = $4::jsonb,
+            change_reason = $5, changed_by = $6, changed_at = now() WHERE id = $1 RETURNING *`,
+    [change.id, JSON.stringify(after), JSON.stringify(changes), JSON.stringify(payOf(now.get(pid))), reason, userId(req)]);
   await audit(qc, req, saved, run, 'change', { reason, changes, pay_before: saved.pay_before, pay_after: saved.pay_after });
   await readBells(qc, saved.id);
   if (mine) return decide(qc, req, { run, change: saved, action: 'approve', note: reason });
@@ -185,19 +169,22 @@ export async function decideLineChange(qc, req, { run, change, action, note = nu
   if (change.status !== 'pending') {
     throw fail(409, 'LINE_CHANGE_STATE', change.status === 'open' ? 'Nothing has been changed yet' : `This change is already ${change.status}`);
   }
-  if (action === 'reject') await recompute(qc, req, run, change.person_id, restore, `Change rejected${note ? `: ${note}` : ''}`);
+  if (action === 'reject') {
+    const scope = await familyOf(qc, [change.person_id]);
+    const was = await linesOf(qc, run.id, scope);
+    await recompute(qc, req, run, change.person_id, restore, `Change rejected${note ? `: ${note}` : ''}`);
+    await refusePaidMoved(qc, run, was, new Map((await linesOf(qc, run.id, scope)).map((l) => [l.person_id, l])), 'reject the change');
+  }
   return decide(qc, req, { run, change, action, note });
 }
 
 async function decide(qc, req, { run, change, action, note }) {
   const ok = action === 'approve';
-  const left = await giveBack(qc, req, run, change.undone ?? [], {
-    samePayOnly: !ok, note: ok ? `Change approved${note ? `: ${note}` : ''}`.slice(0, 500) : 'Change rejected: back as it was approved',
-  });
+  await giveBack(qc, req, run, change.undone ?? []);
   const [done] = await qc(
     `UPDATE hr.line_changes SET status = $2, decided_by = $3, decided_at = now(), decision_note = $4 WHERE id = $1 RETURNING *`,
     [change.id, ok ? 'approved' : 'rejected', userId(req), note]);
-  await audit(qc, req, done, run, ok ? 'approve_change' : 'reject_change', { reason: note, changes: change.changes, left_unapproved: left });
+  await audit(qc, req, done, run, ok ? 'approve_change' : 'reject_change', { reason: note, changes: change.changes });
   await readBells(qc, done.id);
   if (change.changed_by && change.changed_by !== userId(req)) {
     await notify([change.changed_by], {
@@ -207,16 +194,16 @@ async function decide(qc, req, { run, change, action, note }) {
       link: linkTo(run.month, change.person_id), refTable: 'hr.line_changes', refId: done.id,
     }, qc);
   }
-  return { ...done, left_unapproved: left };
+  return done;
 }
 
 // ── Closed without a change ──
 export async function cancelSendBack(qc, req, { run, change }) {
   if (change.status !== 'open') throw fail(409, 'LINE_CHANGE_STATE', 'The change is already saved and waits for approval: it can no longer be cancelled');
-  const left = await giveBack(qc, req, run, change.undone ?? [], { samePayOnly: true, note: 'Send-back cancelled: nothing was changed' });
+  await giveBack(qc, req, run, change.undone ?? []);
   const [done] = await qc(`UPDATE hr.line_changes SET status = 'cancelled', decided_by = $2, decided_at = now() WHERE id = $1 RETURNING *`,
     [change.id, userId(req)]);
-  await audit(qc, req, done, run, 'cancel', { left_unapproved: left });
+  await audit(qc, req, done, run, 'cancel');
   return done;
 }
 
@@ -235,8 +222,10 @@ export async function closeForDraft(qc, req, run) {
 const VIEW = `
   SELECT c.id, c.run_id, r.month, r.status AS run_status, c.person_id, p.code, coalesce(nullif(btrim(p.display_name), ''), p.name) AS name, p.department,
          c.status, c.reason, c.opened_by, ou.name AS opened_by_name, c.opened_at, c.changes, c.pay_before, c.pay_after, c.change_reason,
-         c.changed_by, cu.name AS changed_by_name, c.changed_at, c.decided_by, du.name AS decided_by_name, c.decided_at, c.decision_note
+         c.changed_by, cu.name AS changed_by_name, c.changed_at, c.decided_by, du.name AS decided_by_name, c.decided_at, c.decision_note,
+         l.payment_status, l.paid_amount
     FROM hr.line_changes c
+    LEFT JOIN hr.run_lines l ON l.run_id = c.run_id AND l.person_id = c.person_id
     JOIN hr.runs r ON r.id = c.run_id
     JOIN hr.people p ON p.id = c.person_id
     LEFT JOIN public.users ou ON ou.id = c.opened_by

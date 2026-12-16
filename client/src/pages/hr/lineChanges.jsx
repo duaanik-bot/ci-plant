@@ -57,6 +57,16 @@ export function ChangeTable({ change }) {
   );
 }
 
+// Payment never waits for the answer (owner, 2026-12-16), so the person may already be paid at the new figure.
+export function PaidNote({ change }) {
+  if (change?.payment_status !== 'paid') return null;
+  return (
+    <p className="mt-1.5 text-xs font-semibold text-sky-800">
+      Already paid {inr2(change.paid_amount)}. To reject, mark this person unpaid first.
+    </p>
+  );
+}
+
 // Approve / Reject. onDone(result) after the server has answered; a refusal is said here.
 export function DecideButtons({ change, onDone }) {
   const [busy, setBusy] = useState(false);
@@ -102,6 +112,7 @@ export function BellChanges({ data, onOpen, onDone }) {
             <ChangeTable change={c} />
             <span className="mt-1 block text-[11px] text-slate-500">“{c.change_reason}” · {c.changed_by_name || 'Someone'} · {when(c.changed_at)}</span>
           </button>
+          <PaidNote change={c} />
           <DecideButtons change={c} onDone={onDone} />
         </div>
       ))}

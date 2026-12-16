@@ -145,6 +145,8 @@ export const hrApi = {
   // One person sent back out of a submitted or approved month (2026-12-16) — accounts. The correction is saveRunInput;
   // the answer to it (approve | reject) is an HR admin's.
   sendBackLine: (month, personId, reason) => api.post(`/hr/runs/${seg(month)}/lines/${seg(personId)}/send-back`, { reason }),
+  // Several ticked people at once: { changed: [ids], skipped: [{ person_id, reason }] }.
+  sendBackLines: (month, personIds, reason) => api.post(`/hr/runs/${seg(month)}/lines/send-back`, { person_ids: personIds, reason }),
   cancelSendBackLine: (month, personId) => api.post(`/hr/runs/${seg(month)}/lines/${seg(personId)}/send-back/cancel`, {}),
   decideLineChange: (id, action, note) => api.post(`/hr/line-changes/${seg(id)}/decide`, { action, ...(note ? { note } : {}) }),
   // GET /hr/me — viewer. See above.

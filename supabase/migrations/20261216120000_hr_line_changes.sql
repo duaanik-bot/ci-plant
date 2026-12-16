@@ -5,14 +5,14 @@
 -- whether I approve it or not."
 --
 --   hr.line_changes   one row per send-back of one person in one month:
---     status 'open'       sent back; their inputs can be corrected, their payment approval is undone
+--     status 'open'       sent back; their inputs can be corrected (payment is not held)
 --            'pending'    corrected and worked out again; waiting for an HR admin (the MD) to approve or reject
---            'approved'   the correction stands (the payment approval it had is given back)
+--            'approved'   the correction stands
 --            'rejected'   the inputs are put back as they were
 --            'cancelled'  nothing was changed, or the whole month was sent back to draft
 --     before / after      the person's run_inputs before the first correction and now; changes = field → {from, to}
 --     pay_before / after  their pay before and now
---     undone              the payment approvals taken back by it (theirs, and a main account's it moved)
+--     undone              the payment approval the line had, put back if a left-out person returns
 -- At most one live (open or pending) row per person per month.
 --
 -- Idempotent and lock-free on a replay: the catalogue is read first. Nothing is dropped or rewritten.

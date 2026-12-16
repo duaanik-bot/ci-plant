@@ -156,21 +156,21 @@ describe('one person sent back, the MD approves or rejects', {
 
   test('send back, then cancel: the approval comes back exactly as it was', T, async () => {
     ok(await call('accounts', 'POST', `${M}/lines/${A}/send-back`, { reason: 'check OT' }));
-    assert.equal((await line(A)).approval_status, 'unapproved');
+    assert.deepEqual(await line(A), startA, 'sending back holds nothing');
     refused(await call('accounts', 'POST', `${M}/lines/${A}/send-back`, { reason: 'again' }), 409, 'LINE_CHANGE_LIVE');
     ok(await call('accounts', 'POST', `${M}/lines/${A}/send-back/cancel`, {}));
     assert.deepEqual(await line(A), startA);
     assert.equal((await bells('md')).length, 0);
   });
 
-  test('accounts corrects one person: only that line moves, the MD is told, nothing can be paid or finalised', T, async () => {
+  test('accounts corrects one person: only that line moves, the MD is told, the approval stays, the month is not finalised', T, async () => {
     ok(await call('accounts', 'POST', `${M}/lines/${A}/send-back`, { reason: 'OT was wrong' }));
     const saved = ok(await call('accounts', 'PUT', `${M}/inputs/${A}`, { ot_hours: 10, reason: 'card says 10' }));
     assert.equal(Number(saved.input.ot_hours), 10);
     assert.equal(await status(), 'approved');
     assert.deepEqual(await line(B), startB);
     assert.notEqual((await line(A)).payable, startA.payable);
-    assert.equal((await line(A)).approval_status, 'unapproved');
+    assert.equal((await line(A)).approval_status, 'approved');
     const [c] = await pending();
     assert.equal(c.person_id, A); assert.equal(c.changed_by_name, 'Test Accounts');
     assert.deepEqual(Object.keys(c.changes), ['ot_hours']);
@@ -180,12 +180,23 @@ describe('one person sent back, the MD approves or rejects', {
     assert.equal(told.length, 1);
     assert.doesNotMatch(told[0].title + told[0].body, /\d{3,}\.|₹/);
     assert.equal((await bells('accounts')).length, 0);
-    const skip = ok(await call('md', 'POST', `${M}/lines/approval`, { person_ids: [A], action: 'approve' }));
-    assert.equal(skip.skipped.length, 1);
     refused(await call('approver', 'POST', `${M}/finalise`, {}), 409, 'LINE_CHANGES_LIVE');
     refused(await call('accounts', 'POST', `${M}/lines/${A}/send-back/cancel`, {}), 409, 'LINE_CHANGE_STATE');
+  });
+
+  test('accounts pays it while it waits; then nothing moves the pay until the line is unpaid again', T, async () => {
+    const now = await line(A);
     const paid = ok(await call('accounts', 'POST', `${M}/lines/status`, { person_ids: [A], status: 'paid', paid_from: 'cash' }));
-    assert.deepEqual(paid.changed, []);
+    assert.deepEqual(paid.changed, [A]);
+    const [c] = await pending();
+    assert.equal(c.payment_status, 'paid');
+    assert.equal(Number(c.paid_amount), Number(now.payable));
+    refused(await call('md', 'POST', `/hr/line-changes/${c.id}/decide`, { action: 'reject' }), 409, 'LINE_PAID');
+    refused(await call('accounts', 'PUT', `${M}/inputs/${A}`, { ot_hours: 12, reason: 'more' }), 409, 'LINE_PAID');
+    assert.equal((await line(A)).payable, now.payable);
+    assert.equal(Number((await input(A)).ot), 10, 'the refusal changed nothing');
+    assert.equal((await pending()).length, 1);
+    ok(await call('md', 'POST', `${M}/lines/status`, { person_ids: [A], status: 'pending', reason: 'to reject' }));
   });
 
   test('accounts and approver cannot decide, and do not see what is waiting', T, async () => {
@@ -199,7 +210,7 @@ describe('one person sent back, the MD approves or rejects', {
   test('reject: the entries, the pay and the approval are back as they were', T, async () => {
     const [c] = await pending();
     const done = ok(await call('md', 'POST', `/hr/line-changes/${c.id}/decide`, { action: 'reject', note: 'no' }));
-    assert.deepEqual(done.left_unapproved, []);
+    assert.equal(done.status, 'rejected');
     assert.deepEqual(await line(A), startA);
     assert.equal(Number((await input(A)).ot), 4);
     assert.ok((await bells('md'))[0].read_at);
@@ -208,7 +219,7 @@ describe('one person sent back, the MD approves or rejects', {
     refused(await call('md', 'POST', `/hr/line-changes/${c.id}/decide`, { action: 'approve' }), 409, 'LINE_CHANGE_STATE');
   });
 
-  test('two saves read as one change from the start; approve: it stands and is approved for payment', T, async () => {
+  test('two saves read as one change from the start; approve: it stands, approved for payment', T, async () => {
     ok(await call('accounts', 'POST', `${M}/lines/${A}/send-back`, { reason: 'OT again' }));
     ok(await call('accounts', 'PUT', `${M}/inputs/${A}`, { ot_hours: 6, reason: 'first' }));
     ok(await call('accounts', 'PUT', `${M}/inputs/${A}`, { ot_hours: 8, misc_earning: 50, reason: 'second' }));
@@ -219,7 +230,7 @@ describe('one person sent back, the MD approves or rejects', {
     assert.equal((await bells('md')).filter((b) => !b.read_at).length, 1);
     ok(await call('md', 'POST', `/hr/line-changes/${list[0].id}/decide`, { action: 'approve' }));
     const now = await line(A);
-    assert.equal(now.approval_status, 'approved'); assert.equal(now.approved_by, ids.md);
+    assert.equal(now.approval_status, 'approved');
     assert.notEqual(now.payable, startA.payable);
     const view = ok(await call('accounts', 'GET', M));
     assert.equal(view.line_changes.find((x) => x.person_id === A).status, 'approved');
@@ -241,6 +252,9 @@ describe('one person sent back, the MD approves or rejects', {
     ok(await call('accounts', 'POST', `${M}/lines/${B}/send-back`, { reason: 'not ours' }));
     ok(await call('accounts', 'PUT', `${M}/inputs/${B}`, { include: false, reason: 'out' }));
     assert.equal(await line(B), null);
+    ok(await call('accounts', 'PUT', `${M}/inputs/${B}`, { include: true, absent_days: 4, reason: 'in, four days' }));
+    assert.equal((await line(B)).approval_status, 'approved', 'back in the month with its approval');
+    ok(await call('accounts', 'PUT', `${M}/inputs/${B}`, { include: false, reason: 'out' }));
     ok(await call('md', 'POST', `/hr/line-changes/${(await pending())[0].id}/decide`, { action: 'reject' }));
     assert.deepEqual(await line(B), was);
   });
@@ -254,24 +268,48 @@ describe('one person sent back, the MD approves or rejects', {
     assert.equal((await bells('md')).length, n);
   });
 
+  test('several ticked people sent back together; one already sent back or paid is skipped and said', T, async () => {
+    const was = [await line(A), await line(B)];
+    assert.equal((await call('accounts', 'POST', `${M}/lines/send-back`, { person_ids: [A, B] })).status, 400);
+    assert.equal((await call('viewer', 'POST', `${M}/lines/send-back`, { person_ids: [A], reason: 'x' })).status, 403);
+    const both = ok(await call('accounts', 'POST', `${M}/lines/send-back`, { person_ids: [A, B, G], reason: 'OT cards' }));
+    assert.deepEqual(both.changed, [A, B]);
+    assert.deepEqual(both.skipped.map((s) => s.person_id), [G]);
+    assert.deepEqual([await line(A), await line(B)], was);
+    assert.equal(await status(), 'approved');
+    ok(await call('accounts', 'POST', `${M}/lines/${A}/send-back/cancel`, {}));
+    const again = ok(await call('accounts', 'POST', `${M}/lines/send-back`, { person_ids: [A, B], reason: 'again' }));
+    assert.deepEqual(again.changed, [A]);
+    assert.deepEqual(again.skipped.map((s) => s.person_id), [B]);
+    for (const id of [A, B]) ok(await call('accounts', 'POST', `${M}/lines/${id}/send-back/cancel`, {}));
+  });
+
   test('a person hidden from the accounts login cannot be sent back by it', T, async () => {
     await db.q(`INSERT INTO hr.access_hidden (user_id, person_id, mode) VALUES ($1, $2, 'pay')`, [ids.accounts, B]);
     assert.equal((await call('accounts', 'POST', `${M}/lines/${B}/send-back`, { reason: 'x' })).status, 404);
     await db.q(`DELETE FROM hr.access_hidden`);
   });
 
-  test("a sub-account's correction that moves its main account's pay takes that approval too, and reject gives both back", T, async () => {
+  test("a sub-account's correction that moves its main account's pay keeps both approvals, and reject puts both back", T, async () => {
     await db.q(`UPDATE hr.people SET parent_id = $1 WHERE id = $2`, [A, B]);
     await db.q(`UPDATE hr.run_inputs SET misc_deduction = 0 WHERE person_id = $1`, [B]);
     const wasA = await line(A); const wasB = await line(B);
     ok(await call('accounts', 'POST', `${M}/lines/${B}/send-back`, { reason: 'advance' }));
     ok(await call('accounts', 'PUT', `${M}/inputs/${B}`, { advance_given: 60000, reason: 'big advance' }));
     const midA = await line(A);
-    if (midA.payable !== wasA.payable) assert.equal(midA.approval_status, 'unapproved');
+    assert.equal(midA.approval_status, 'approved');
     ok(await call('md', 'POST', `/hr/line-changes/${(await pending())[0].id}/decide`, { action: 'reject' }));
     assert.equal((await line(A)).payable, wasA.payable); assert.equal((await line(A)).approval_status, 'approved');
     assert.equal((await line(B)).payable, wasB.payable); assert.equal((await line(B)).approval_status, 'approved');
     await db.q(`UPDATE hr.people SET parent_id = NULL WHERE id = $1`, [B]);
+  });
+
+  test('paid while waiting, then approved: it stays paid', T, async () => {
+    ok(await call('accounts', 'POST', `${M}/lines/${A}/send-back`, { reason: 'misc' }));
+    ok(await call('accounts', 'PUT', `${M}/inputs/${A}`, { misc_earning: 75, reason: 'misc' }));
+    ok(await call('accounts', 'POST', `${M}/lines/status`, { person_ids: [A], status: 'paid', paid_from: 'cash' }));
+    ok(await call('md', 'POST', `/hr/line-changes/${(await pending())[0].id}/decide`, { action: 'approve' }));
+    assert.equal((await line(A)).payment_status, 'paid');
   });
 
   test('a paid line is refused; the month finalises once nothing is waiting, and the corrected figure is what posts', T, async () => {
