@@ -16,6 +16,7 @@ import inventory from './routes/inventory.js';
 import procurement from './routes/procurement.js';
 import dispatch from './routes/dispatch.js';
 import dashboard from './routes/dashboard.js';
+import search from './routes/search.js';
 import floor from './routes/floor.js';
 import billing from './routes/billing.js';
 import directInvoice from './routes/direct-invoice.js';
@@ -128,6 +129,7 @@ app.use('/api', inventory);
 app.use('/api', procurement);
 app.use('/api', dispatch);
 app.use('/api', dashboard);
+app.use('/api', search);         // Global search — the header box on every page
 app.use('/api', floor);
 app.use('/api', billing);
 app.use('/api', directInvoice);

@@ -1,9 +1,11 @@
 // App shell — macOS Tahoe / Liquid Glass.
 // Floating translucent sidebar over a desktop wash, systemBlue accent, role-aware grouped nav.
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import TopBar, { CountButton, countOf, plural, rung } from './TopBar.jsx';
+import GlobalSearch from './GlobalSearch.jsx';
+import { pagesFor } from '../lib/globalSearch.js';
 import {
   LayoutDashboard, Radio, Route as RouteIcon,
   ShoppingCart, Truck, CalendarClock, Palette, ClipboardList, ShoppingBag,
@@ -1048,6 +1050,18 @@ export default function AppLayout() {
   const logout = () => { auth.clear(); nav('/login', { replace: true }); };
   const narrowTouch = useNarrowTouch();
 
+  // The global search in the top bar, on every page and every screen size. It is
+  // handed this login's own menu — the same `groups` the sidebar paints — so it
+  // can only ever offer pages the menu would.
+  const searchPages = useMemo(() => pagesFor({
+    groups,
+    floor: FLOOR_NAV.filter(m => m.countKeys.some(k => canAccessSection(user, k))),
+    tooling: TOOLING_NAV.filter(t => canAccess(user, t.module)),
+    isAdmin: user?.role === 'admin',
+  }), [user, hrLevel]); // eslint-disable-line react-hooks/exhaustive-deps
+  const headerSearch = <GlobalSearch pages={searchPages} />;
+  const phoneSearch = <GlobalSearch pages={searchPages} compact />;
+
   // ── Phone — bottom tab bar, no side rail, content padded past the bar ──────
   if (tier === 'phone') {
     return (
@@ -1066,6 +1080,7 @@ export default function AppLayout() {
             user={user}
             onSignOut={logout}
             actions={shellActions}
+            compactSearch={phoneSearch}
           />
           <main className="w-full px-3 pt-4"
             style={{ paddingBottom: 'calc(84px + var(--sab))', paddingLeft: 'max(0.75rem, var(--sal))', paddingRight: 'max(0.75rem, var(--sar))' }}>
@@ -1121,6 +1136,8 @@ export default function AppLayout() {
             user={user}
             onSignOut={logout}
             actions={shellActions}
+            search={narrowTouch ? null : headerSearch}
+            compactSearch={narrowTouch ? phoneSearch : null}
           />
           <main className="mx-auto w-full max-w-[1880px] px-3 py-5 sm:px-4">
             <Outlet />
@@ -1221,6 +1238,7 @@ export default function AppLayout() {
           user={user}
           onSignOut={logout}
           actions={shellActions}
+          search={headerSearch}
         />
         {/* Full-width workspace — tables use the whole pane; when the sidebar
             is hidden the content flows edge to edge (soft cap only on ultrawide). */}

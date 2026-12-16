@@ -202,8 +202,10 @@ export default function Production() {
   const [counts, setCounts] = useState(null);
   const jobs = useMemo(() => mergeRegister(liveJobs, historyJobs), [liveJobs, historyJobs]);
   // Opens on the planner's queue — the cards still owing a finalise.
-  const [tab, setTab] = useState('pending');
-  const [q, setQ] = useState('');
+  // ?tab=all&q=CI-JC-0002 — the header search's hit on a job card lands here
+  // with that card already found, whichever rung of the queue it sits on.
+  const [tab, setTab] = useState(() => (new URLSearchParams(window.location.search).get('tab') === 'all' ? 'all' : 'pending'));
+  const [q, setQ] = useState(() => new URLSearchParams(window.location.search).get('q')?.trim() || '');
   // Customer — multi-select, because "SGLS and SGB, nothing else" is a real
   // question and a single pick cannot answer it. Holds customer_ids, never
   // names: one customer is on the books misspelled with a trailing space, and a

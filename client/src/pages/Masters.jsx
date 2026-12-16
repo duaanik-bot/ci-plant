@@ -545,6 +545,26 @@ export default function Masters() {
     else toast.error('That product is not in the product master.');
   }, [pendingEdit, tab, loaded, rows]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ?tab=<master>&open=<id> — the header search's hit on a customer, vendor,
+  // board, machine… lands on its own tab with that record's form open. Unlike
+  // `edit` above it keeps whatever tab the link names. Used once, then dropped.
+  const [pendingOpen, setPendingOpen] = useState(null);
+  useEffect(() => {
+    const want = Number(new URLSearchParams(location.search).get('open'));
+    if (!(Number.isInteger(want) && want > 0)) return;
+    setPendingOpen(want);
+    const next = new URLSearchParams(location.search);
+    next.delete('open');
+    navigate({ pathname: location.pathname, search: `?${next}` }, { replace: true });
+  }, [location.search]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!pendingOpen || !loaded) return;
+    const r = rows.find(x => x.id === pendingOpen);
+    setPendingOpen(null);
+    if (r) setEditing(tab === 'products' ? { ...r, _loadedCustomerId: r.customer_id } : r);
+    else toast.error('That record is not in this master — it may be inactive.');
+  }, [pendingOpen, loaded, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const saveCompany = async () => {
     try { await api.put('/company-profile', company); toast.success('Company profile saved'); }
     catch (e) { toast.error(e.message || 'Could not save company profile'); }

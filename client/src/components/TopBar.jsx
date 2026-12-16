@@ -12,8 +12,7 @@
 // and it reports — the centres it opens keep owning their own state.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { LogOut, Menu, Search } from 'lucide-react';
-import { SEARCH_FX } from './ui.jsx';
+import { LogOut, Menu } from 'lucide-react';
 
 // One ladder, three rungs, and it is the same ladder ThreadCell paints on a
 // table row (blue unread → red mention) fused with the one the bell already
@@ -147,7 +146,9 @@ export default function TopBar({
   onToggleSidebar, collapsed,
   actions,
   user, onSignOut,
-  q, onSearch,
+  // The global search (GlobalSearch.jsx), mounted by the shell so it can hand it
+  // the login's own menu. `compactSearch` is the phone's slot beside the actions.
+  search, compactSearch,
   // Touch shells (phone / tablet) pass true: the handle is always a hamburger
   // there — the desktop's panel-collapse glyphs describe a rail those tiers
   // don't have. Desktop never passes it, so its behaviour is untouched.
@@ -161,14 +162,12 @@ export default function TopBar({
   dock = false,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const [searchFocus, setSearchFocus] = useState(false);
   // Past the threshold the shell reacts to scroll: the phone dock firms up at
   // 6px (the hairline belongs the instant anything passes beneath); the tablet
   // band dims to a whisper past its own height, controls one tap away.
   const [scrolled, setScrolled] = useState(false);
   const menuRef = useRef(null);      // the avatar trigger, in the header
   const menuPopRef = useRef(null);   // the menu itself, portalled to <body>
-  const searchRef = useRef(null);
   const chordRef = useRef(0); // when a pending `g` was pressed, 0 for none
 
   // Scroll watch, mounted only for touch shells — desktop never passes
@@ -210,7 +209,7 @@ export default function TopBar({
     };
   }, [menuOpen]);
 
-  // `/` focuses search, `g m` opens messages, `g n` opens notifications (§15,
+  // `/` and ⌘K open search (GlobalSearch owns those), `g m` opens messages, `g n` opens notifications (§15,
   // keyboard-friendly). Every shortcut bails when focus is anywhere editable and
   // when a modifier is down — Cmd+/ and Ctrl+N belong to the browser, and a
   // shortcut that fires mid-sentence is worse than no shortcut at all.
@@ -218,16 +217,6 @@ export default function TopBar({
     const onKey = e => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (editable(e.target) || editable(document.activeElement)) return;
-
-      if (e.key === '/') {
-        // Below `md` the field is display:none and focus() is a harmless no-op —
-        // a phone has no `/` to press anyway.
-        e.preventDefault();
-        chordRef.current = 0;
-        searchRef.current?.focus();
-        searchRef.current?.select();
-        return;
-      }
 
       const k = String(e.key).toLowerCase();
       if (k === 'g') { chordRef.current = Date.now(); return; }
@@ -310,40 +299,10 @@ export default function TopBar({
             already read — it only crowded the one strip the two communication
             centres share. The brand lives in the rail; this bar is for doing. */}
 
-        {/* Search — the shell's own box. It holds no state: `q` in, `onSearch` out,
-            so whatever mounts the bar decides what searching the plant means. */}
-        <div className="min-w-0 flex-1">
-          {/* Rendered only when a handler is supplied. A search box that accepts
-              typing and answers nothing is worse than no search box: it spends the
-              operator's trust once and they stop trying. The slot stays so wiring
-              it later is one prop. */}
-          <div className={`relative max-w-[520px] md:block ${onSearch ? 'hidden' : 'hidden md:hidden'}`}>
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#0A84FF]/80" />
-            <input
-              ref={searchRef}
-              value={q ?? ''}
-              onChange={e => onSearch?.(e.target.value)}
-              onFocus={() => setSearchFocus(true)}
-              onBlur={() => setSearchFocus(false)}
-              onKeyDown={e => {
-                if (e.key !== 'Escape') return;
-                // Escape empties the box and hands focus back to the page, so the
-                // `g` chords work again without reaching for the mouse.
-                e.stopPropagation();
-                onSearch?.('');
-                e.currentTarget.blur();
-              }}
-              placeholder="Search orders, job cards, boards, people…"
-              aria-label="Search"
-              className={`h-9 w-full rounded-full border pl-9 pr-9 text-sm font-medium text-[#1D1D1F] placeholder-[#86868B] outline-none transition duration-200 ease-apple ${SEARCH_FX}`}
-            />
-            {/* A shortcut nobody can see is a shortcut nobody uses. */}
-            {!searchFocus && !(q ?? '') && (
-              <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 items-center rounded-md border border-[#1D1D1F]/[0.12] bg-white/80 px-1.5 py-0.5 font-sans text-[10px] font-bold leading-none text-[#86868B] xl:flex">
-                /
-              </kbd>
-            )}
-          </div>
+        {/* Search — the global search, on every page. The shell mounts it and
+            hands it the login's own menu, so this bar only decides placement. */}
+        <div className="flex min-w-0 flex-1 items-center">
+          {search}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -352,6 +311,7 @@ export default function TopBar({
               panel; lifting those counts into this bar would mean a second poller
               for numbers that already exist, and two clocks that disagree within a
               minute. The bar owns placement and the capsule; they own the truth. */}
+          {compactSearch}
           {actions}
 
           {/* Account — the user block and sign-out, moved up out of the sidebar
