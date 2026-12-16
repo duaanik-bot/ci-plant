@@ -257,11 +257,32 @@ export function fetchWaitText(job, cloud = {}) {
   if (job.fire_status === 'office') return `Waiting for the office computer's next AVS run (${OFFICE_RUNS}).`;
   if (job.fire_status === 'cloud') return `Claude was started in the cloud ${dateText(job.fired_at)} — the enquiries land here in a few minutes.`;
   if (job.fire_status === 'cloud_failed') {
-    const linked = !!cloud?.[job.mailbox]?.linked;
+    const linked = !!(cloud?.[job.mailbox]?.linked || cloud?.both?.linked);
     return `Claude in the cloud did not start: ${job.fire_error || 'no answer'}. Press Fetch again${linked ? '' : ', or link Claude in Settings'}`
       + (job.mailbox === 'business' ? ` — otherwise ${officeRun}.` : '.');
   }
   return 'Waiting for the Mac — its Claude starts within a minute when the Mac is on.';
+}
+// What one press of Fetch from mail did, for both mailboxes (16 Dec 2026): { tone, text } for the toast. `r` is the
+// fetch answer: { jobs: [{ id, mailbox, mailbox_email, already, cloud }], cloud, linked }.
+export function fetchAllText(r) {
+  const jobs = r?.jobs || [];
+  const ids = jobs.map(j => j.id).join(' and ');
+  const n = jobs.length === 1 ? 'Job' : 'Jobs';
+  if (r?.linked) {
+    if (!r.cloud) return { tone: 'success', text: `${n} ${ids}: already with Claude — the enquiries land here as they are filed.` };
+    if (r.cloud.ok) return { tone: 'success', text: `Fetch started (${n.toLowerCase()} ${ids}) — Claude is reading both mailboxes in the cloud; the enquiries land here in a few minutes.` };
+    return { tone: 'error', text: `${n} ${ids} queued, but Claude in the cloud did not start: ${r.cloud.error || 'no answer'}. Press Fetch from mail again.` };
+  }
+  // The routine for both mailboxes is not linked yet: each mailbox went as before.
+  const lines = jobs.map(j => {
+    const who = j.mailbox_email || (j.mailbox === 'business' ? 'the company mailbox' : 'the trial mailbox');
+    if (j.cloud?.ok) return `${who}: Claude started in the cloud`;
+    if (j.cloud && j.cloud.status !== 'not_linked') return `${who}: the cloud did not start (${j.cloud.error || 'no answer'})`;
+    if (j.already) return `${who}: already queued`;
+    return `${who}: ${j.mailbox === 'business' ? "the office computer's next AVS run" : 'the Mac, within a minute'}`;
+  });
+  return { tone: 'success', text: `Fetch queued (${n.toLowerCase()} ${ids}) — ${lines.join('; ')}.` };
 }
 export const fetchQueuedText = (mailbox, id) => (mailbox === 'business'
   ? `Fetch queued (job ${id}) — ${officeRun}`

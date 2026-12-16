@@ -29,7 +29,7 @@ import { cleanMail, unreadItem } from '../enquiry-desk.js';
 import { num } from '../costing-engine.js';
 import { plantDateStr } from '../plant-calendar.js';
 import { enquiryEvent, insertEnquiry, resolveCustomer, markEnquiriesSent, lockRows, recordCounter, newGroup, askedAgain } from './enquiries.js';
-import { jobOfPass, startFetch, CLOUD_RUNNER, TIMER_NAME } from '../enquiry-cloud.js';
+import { jobOfPass, startFetch, CLOUD_RUNNER, TIMER_NAME, REFIRE_AFTER_MIN } from '../enquiry-cloud.js';
 import { syncIntakeEnquiries, notifyNewEnquiriesSoft, sameMailOnDesk } from '../enquiry-intake.js';
 import { autoCostPendingSoft, CALL_DEADLINE_MS } from '../auto-costing.js';
 
@@ -343,7 +343,11 @@ r.get('/enquiry-desk/waiting', async (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     const key = String(req.query.mailbox || '');
     if (!['business', 'trial'].includes(key)) return res.status(400).json({ error: 'Which mailbox — business or trial?' });
-    res.json({ waiting: !!await one(`SELECT 1 AS y FROM enquiry_jobs WHERE kind = 'fetch' AND mailbox = $1 AND (${OPEN}) LIMIT 1`, [key]) });
+    // A job Claude in the cloud was started for in the last REFIRE_AFTER_MIN minutes is the cloud's (16 Dec 2026: Fetch from
+    // mail starts one routine for both mailboxes); a computer that took it too would race it. Past that, it waits again.
+    res.json({ waiting: !!await one(`SELECT 1 AS y FROM enquiry_jobs WHERE kind = 'fetch' AND mailbox = $1 AND (${OPEN})
+                                        AND NOT (status = 'queued' AND fire_status = 'cloud'
+                                                 AND (brief->>'fired_at')::timestamptz > now() - make_interval(mins => $2)) LIMIT 1`, [key, REFIRE_AFTER_MIN]) });
   } catch (e) { next(e); }
 });
 

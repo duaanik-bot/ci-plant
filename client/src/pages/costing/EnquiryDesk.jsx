@@ -22,10 +22,11 @@ import { storage } from '../../lib/safeStorage.js';
 import { isCardTier, useTier } from '../../lib/tier.js';
 import { Button, Checkbox, DataTable, Field, Input, Modal, Select, SelectionDock, SubTabs, Textarea, useToast } from '../../components/ui.jsx';
 import {
-  BANDS, BAND_STEPS, COST_STAGES, DECISION_ROW, DESK_STAGES, awaitsDecision, batchesOf, bookedPL, customersOf, dashboardOf, decisionOf, decisionSummary, DESK_TABS, PILL_TONE, PRICE_STAGES, QUOTE_LABEL, QUOTE_TONE, STAGE_BACKWARD, STAGE_TONE, adjustPrice, bandOf, rowsOfTab, approveSummary, approveTone, autoCostLines, autoCostTone, autoPill, dateText, fetchQueuedText, fetchWaitText, heldLine, mailboxNote, mailboxTag,
+  BANDS, BAND_STEPS, COST_STAGES, DECISION_ROW, DESK_STAGES, awaitsDecision, batchesOf, bookedPL, customersOf, dashboardOf, decisionOf, decisionSummary, DESK_TABS, PILL_TONE, PRICE_STAGES, QUOTE_LABEL, QUOTE_TONE, STAGE_BACKWARD, STAGE_TONE, adjustPrice, bandOf, rowsOfTab, approveSummary, approveTone, autoCostLines, autoCostTone, autoPill, dateText, fetchAllText, fetchWaitText, heldLine, mailboxNote, mailboxTag,
   moveSummary, moveTone, quantitiesText, replyLine, qtyText, rupees, startsFresh, whereText,
 } from '../../lib/enquiryUi.js';
 import COMPANY_ROUTINE_PROMPT from '../../lib/enquiry-robot/company-routine-prompt.md?raw';
+import BOTH_ROUTINE_PROMPT from '../../lib/enquiry-robot/both-routine-prompt.md?raw';
 import EnquiryDetail from './EnquiryDetail.jsx';
 import QuotationPanel from './QuotationPanel.jsx';
 import DeskCosting from './DeskCosting.jsx';
@@ -573,16 +574,12 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
     return () => clearInterval(poll.current);
   }, [lastFetch?.id, lastFetch?.status, reload]);
 
-  // Fetch from mail = the company mailbox (its cloud routine when linked, else the office computer's next AVS run);
-  // Fetch from dua.anik = the trial mailbox (the Mac).
-  const fetchMail = async mailbox => {
-    const r = await api.post('/costing/enquiry-desk/fetch', { mailbox });
-    const c = r.cloud;
-    const j = r.job;
-    if (c?.ok) toast.success(`Fetch started (job ${j.id}) — Claude is reading the mailbox in the cloud; the enquiries land here in a few minutes`);
-    else if (c && c.status !== 'not_linked') toast.error(`Job ${j.id} is queued, but Claude in the cloud did not start: ${c.error}`);
-    else if (r.already) toast.success(`Job ${j.id}: ${j.status === 'working' ? `${readerOf(j, 'The')} is reading the mailbox` : fetchWaitText(j, desk?.cloud)}`);
-    else toast.success(fetchQueuedText(mailbox, j.id));
+  // Fetch from mail = both mailboxes at one press (owner, 16 Dec 2026: "a consolidated button … check from both the emails
+  // whatever latest inquiries do we have"): one routine on the owner's Claude reads both when it is linked.
+  const fetchAll = async () => {
+    const r = await api.post('/costing/enquiry-desk/fetch', { mailbox: 'all' });
+    const say = fetchAllText(r);
+    toast[say.tone](say.text);
     await loadDesk();
   };
 
@@ -1105,12 +1102,8 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
           <Button variant="secondary" size="sm" onClick={() => setOpen('new')} title="Add an enquiry">
             <Plus size={14} className="mr-1 inline" /><span className="sm:hidden">Add</span><span className="hidden sm:inline">Add an enquiry</span>
           </Button>
-          <Button variant="secondary" size="sm" onClick={() => fetchMail('trial')}
-            title={`Only the mail that came to ${mailboxEmail(desk, 'trial') || 'the trial mailbox'} — read by the Claude on the owner's Mac`}>
-            <Mail size={13} className="mr-1 inline" /><span className="sm:hidden">dua.anik</span><span className="hidden sm:inline">Fetch from dua.anik</span>
-          </Button>
-          <Button size="sm" onClick={() => fetchMail('business')}
-            title={`The company mailbox ${mailboxEmail(desk, 'business') || ''} — ${desk.cloud?.business?.linked ? 'Claude in the cloud reads it at once (the office AVS still reads it at its own hours)' : "read at the office computer's next AVS run; link Claude in the cloud in Settings to read it at once"}`}>
+          <Button size="sm" onClick={fetchAll}
+            title={`Both mailboxes, ${[mailboxEmail(desk, 'business'), mailboxEmail(desk, 'trial')].filter(Boolean).join(' and ') || 'company and trial'} — ${desk.cloud?.both?.linked ? 'Claude in the cloud reads both at once' : 'each read as before until Claude in the cloud is linked for both mailboxes in Settings'}`}>
             <Inbox size={14} className="mr-1 inline" />Fetch from mail
           </Button>
         </div>
@@ -1426,12 +1419,15 @@ function DeskSettings({ desk, onSaved }) {
       <p className="-mt-3 text-xs text-slate-500">Each new enquiry is costed by CI Plant as an Auto draft; a manager approves it in To price. What it cannot cost stays in To cost, with the reason.</p>
       <div className="text-xs text-slate-500">The robot that reads and drafts mail is Claude with the mailbox's own Gmail, running the enquiry desk skill — not the AVS photo-check routine.</div>
       <Button onClick={save}>Save settings</Button>
-      <CloudLink mailbox="business" cloud={desk.cloud?.business} onSaved={onSaved} />
+      <CloudLink mailbox="both" cloud={desk.cloud?.both} onSaved={onSaved} />
       <details className="rounded-xl border border-slate-200 bg-white/40 p-3">
         <summary className="cursor-pointer text-xs font-semibold text-slate-600">
-          Trial mailbox in the cloud — optional: the Mac already starts a Fetch from dua.anik within a minute
+          One routine per mailbox — used only while the routine for both mailboxes is not linked
         </summary>
-        <div className="mt-3"><CloudLink mailbox="trial" cloud={desk.cloud?.trial} onSaved={onSaved} /></div>
+        <div className="mt-3 space-y-3">
+          <CloudLink mailbox="business" cloud={desk.cloud?.business} onSaved={onSaved} />
+          <CloudLink mailbox="trial" cloud={desk.cloud?.trial} onSaved={onSaved} />
+        </div>
       </details>
     </div>
   );
@@ -1458,21 +1454,43 @@ function CloudLink({ mailbox, cloud, onSaved }) {
   const [url, setUrl] = useState(cloud?.fire_url || '');
   const [token, setToken] = useState('');
   const company = mailbox === 'business';
+  const both = mailbox === 'both';
   const save = async () => {
     await api.put('/costing/enquiry-desk/cloud', { mailbox, fire_url: url.trim(), token: token.trim() });
     setToken('');
-    toast.success(`Claude in the cloud is linked — press ${company ? 'Fetch from mail' : 'Fetch from dua.anik'} to try it`);
+    toast.success('Claude in the cloud is linked — press Fetch from mail to try it');
     onSaved?.();
   };
   return (
     <div className="rounded-xl border border-slate-200 bg-white/60 p-3">
       <div className="mb-1 flex flex-wrap items-center gap-2">
-        <div className="text-sm font-bold">Claude in the cloud — {company ? 'company mailbox' : 'trial mailbox'}</div>
+        <div className="text-sm font-bold">Claude in the cloud — {both ? 'both mailboxes' : company ? 'company mailbox' : 'trial mailbox'}</div>
         <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${cloud?.linked ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}`}>
           {cloud?.linked ? `Linked${cloud.token_hint ? ` · token ${cloud.token_hint}` : ''}` : 'Not linked'}
         </span>
       </div>
-      {company ? (
+      {both ? (
+        <>
+          <p className="mb-2 text-xs text-slate-500">
+            One routine on the owner's Claude, with the Gmail of both mailboxes. Once linked, each press of <b>Fetch from mail</b> starts it
+            once, for both mailboxes, with every computer off; it has no schedule of its own. The AVS schedules are not touched: the office AVS
+            still reads the company mailbox at its own hours, and a mail already on the desk is never filed twice.
+          </p>
+          <ol className="mb-2 list-decimal space-y-1 pl-5 text-xs text-slate-600">
+            <li>Open <a className="text-[#0071F0] underline" href="https://claude.ai/code/routines" target="_blank" rel="noreferrer">claude.ai/code/routines <ExternalLink size={11} className="inline" /></a>,
+              signed in to Claude as <b>dua.anik@gmail.com</b>, and press <b>New routine</b>. Name it <b>Enquiry fetch (both mailboxes)</b>.</li>
+            <li>Instructions: paste the prompt (<b>Copy prompt</b>, below). Model: <b>Sonnet 5.5</b>.</li>
+            <li>Environment: one that allows <b>motionci.in</b> (Advanced settings → Cloud environment → Allowed domains), with package managers allowed.</li>
+            <li>Connectors: keep only the two <b>Gmail</b> connectors, <b>dua.anik@gmail.com</b> and <b>mppchd@gmail.com</b>, and remove the rest. If it lets you
+              choose Gmail's tools, keep the ones that search and read, and download attachments. No repository is needed; if the form insists on one, pick
+              <b> duaanik-bot/ci-plant</b> (the fetch never changes it).</li>
+            <li>Trigger: <b>API</b> only, no schedule. Save the routine, open it again → the API trigger → copy the URL, press <b>Generate token</b> and copy the
+              token (it is shown once).</li>
+            <li>Paste both here and press <b>Save the link</b>. Then press <b>Fetch from mail</b> to try it.</li>
+          </ol>
+          <div className="mb-2"><CopyButton text={BOTH_ROUTINE_PROMPT} label="Copy prompt" /></div>
+        </>
+      ) : company ? (
         <>
           <p className="mb-2 text-xs text-slate-500">
             Once linked, <b>Fetch from mail</b> starts Claude in the cloud at once — with the office computer off — instead of waiting for
@@ -1494,8 +1512,8 @@ function CloudLink({ mailbox, cloud, onSaved }) {
         </>
       ) : (
         <p className="mb-2 text-xs text-slate-500">
-          The trial mailbox's routine is on the owner's Claude account, whose Gmail is dua.anik@gmail.com; once linked, Fetch from dua.anik
-          starts it at once. On claude.ai/code/routines open the enquiry desk routine → Edit → Trigger → + → API, copy the Fire URL, press
+          The trial mailbox's routine is on the owner's Claude account, whose Gmail is dua.anik@gmail.com; once linked, Fetch from mail
+          starts it at once for that mailbox (only while the routine for both mailboxes is not linked). On claude.ai/code/routines open the enquiry desk routine → Edit → Trigger → + → API, copy the Fire URL, press
           Generate token, and paste both here. In the same dialog allow <b>motionci.in</b> under Advanced settings → Cloud environment → Allowed domains.
         </p>
       )}

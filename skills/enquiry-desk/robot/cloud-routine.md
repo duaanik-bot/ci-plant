@@ -12,6 +12,23 @@ under keys of its own (`server/src/enquiry-cloud.js`): a job starts only its own
 | trial, dua.anik@gmail.com | the owner's account (this file's prompt below) | Claude in the cloud — trial mailbox |
 | business, mppchd@gmail.com | the company account dua.anik15@gmail.com, beside the AVS check routine | Claude in the cloud — company mailbox |
 
+## The routine for both mailboxes (16 Dec 2026)
+
+The owner: "my Claude is connected with both dua.anik as well as mppchd, so we just need a consolidated button … one
+special schedule which is only going to hit by the trigger once that button is pressed". The desk has ONE **Fetch from
+mail** button. It queues a fetch job per mailbox and, when this routine is linked, starts it once for all of them
+(`startFetchAll` in `server/src/enquiry-cloud.js`). The start note holds one block per job: `JOB=`, `MAILBOX=` and
+`CI_JOB_TOKEN=` (each job its own pass). The routine works each job with the Gmail connector of its mailbox.
+
+- **Where:** the owner's account (dua.anik@gmail.com), with both Gmail connectors, dua.anik and mppchd, read-only.
+- **Trigger:** API only. No schedule: it runs only when Fetch from mail is pressed. The AVS schedules stay as they are;
+  the office AVS still reads the company mailbox at its hours, and a mail on the desk is never filed twice.
+- **Prompt:** `client/src/lib/enquiry-robot/both-routine-prompt.md` (Settings → Claude in the cloud — both mailboxes →
+  Copy prompt). Linked under its own keys, `enquiry_both_routine_fire_url` / `enquiry_both_routine_token`.
+- **Not linked:** Fetch from mail falls back to each mailbox as below (its own routine, the office AVS or the Mac).
+- A job the routine was started for is not "waiting" for the Mac or the office watcher for 10 minutes, so no computer
+  races it; after that a computer may take it.
+
 ## The company mailbox's routine (14 Nov 2026)
 
 The office computer is Windows, with no watcher, so without this a **Fetch from mail** waits for the office AVS's next

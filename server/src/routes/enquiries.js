@@ -68,7 +68,7 @@ import {
 import { orderLine, orderTotals, orderMail, undoStatus, matchSalesOrder, withActuals, customerWord, autoPick } from '../order-finalise.js';
 import { kldPdf } from '../kld-pdf.js';
 import { redirectUri, signState } from './gmail-link.js';
-import { startFetch, cloudLinks, cloudView, saveCloudLink, CLOUD_MAILBOXES } from '../enquiry-cloud.js';
+import { startFetch, startFetchAll, cloudLinks, cloudView, saveCloudLink, CLOUD_MAILBOXES } from '../enquiry-cloud.js';
 
 const r = Router();
 const fail = (status, error, extra = {}) => Object.assign(new Error(error), { status, body: extra });
@@ -279,7 +279,8 @@ r.get('/costing/enquiry-desk', async (req, res, next) => {
       jobs,
       can_finalise: mayApproveCosting(req.costingUser), can_admin: req.costingUser.role === 'admin',
       statuses: STATUS_LABEL, gmail_ready: gmailConfigured(),
-      // Claude in the cloud, one routine per mailbox: { trial, business } — Fetch starts the mailbox's own (enquiry-cloud.js).
+      // Claude in the cloud: { trial, business, both } — Fetch from mail starts the routine for both mailboxes when it is linked,
+      // else each mailbox's own (enquiry-cloud.js).
       cloud: Object.fromEntries(Object.entries(clouds).map(([box, link]) => [box, cloudView(link, req.costingUser.role === 'admin')])),
     });
   } catch (e) { next(e); }
@@ -351,9 +352,17 @@ const jobById = id => one(`SELECT ${JOB_COLS} FROM enquiry_jobs j WHERE j.id = $
 r.post('/costing/enquiry-desk/fetch', async (req, res, next) => {
   try {
     const u = req.costingUser;
-    // "Fetch from mail" names the company mailbox, "Fetch from dua.anik" the trial one; none = the mailbox in use.
+    // "Fetch from mail" sends 'all': both mailboxes at one press (16 Dec 2026). 'business' or 'trial' names one; none = the
+    // mailbox in use.
     const mailbox = req.body?.mailbox ?? null;
-    if (mailbox != null && !['business', 'trial'].includes(mailbox)) throw fail(400, 'Fetch from which mailbox — business or trial?');
+    if (mailbox != null && !['business', 'trial', 'all'].includes(mailbox)) throw fail(400, 'Fetch from which mailbox — business, trial or all?');
+    if (mailbox === 'all') {
+      const all = await startFetchAll({ user: u, by: u.name });
+      if (all.error) throw fail(all.status || 409, all.error);
+      const jobs = [];
+      for (const j of all.jobs) jobs.push({ ...await jobById(j.id), already: j.already, cloud: j.cloud ?? null });
+      return res.status(jobs.every(j => j.already) ? 200 : 201).json({ jobs, job: jobs[jobs.length - 1], cloud: all.cloud, linked: all.linked });
+    }
     const out = await startFetch({ user: u, by: u.name, mailbox });
     if (out.error) throw fail(out.status || 409, out.error);
     res.status(out.already ? 200 : 201).json({ job: await jobById(out.job.id), already: out.already, cloud: out.cloud });
@@ -399,10 +408,10 @@ r.put('/costing/enquiry-desk/cloud', async (req, res, next) => {
     const u = req.costingUser;
     needAdmin(u);
     const mailbox = req.body?.mailbox ?? 'trial';
-    if (!CLOUD_MAILBOXES.includes(mailbox)) throw fail(400, 'Link which mailbox — business or trial?');
+    if (!CLOUD_MAILBOXES.includes(mailbox)) throw fail(400, 'Link which routine — business, trial or both?');
     const out = await saveCloudLink({ mailbox, fire_url: req.body?.fire_url, token: req.body?.token }, u);
     if (out.problem) throw fail(400, out.problem);
-    await audit('enquiry_desk', 1, 'cloud_link', `Claude in the cloud linked to the enquiry desk (${mailbox === 'business' ? 'company' : 'trial'} mailbox)`, q, u.name);
+    await audit('enquiry_desk', 1, 'cloud_link', `Claude in the cloud linked to the enquiry desk (${mailbox === 'both' ? 'both mailboxes' : mailbox === 'business' ? 'company mailbox' : 'trial mailbox'})`, q, u.name);
     res.json({ mailbox, cloud: cloudView(out.cfg, true) });
   } catch (e) { next(e); }
 });

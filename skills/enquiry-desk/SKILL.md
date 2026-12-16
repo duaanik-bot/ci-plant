@@ -102,6 +102,9 @@ file, fetch it:
 1. Which mailbox is your Gmail? Gmail `search_threads` with `deliveredto:dua.anik@gmail.com newer_than:90d`,
    page size 1 — a thread means you are the trial mailbox; otherwise try `deliveredto:mppchd@gmail.com`. Neither
    → stop: this Claude cannot work the desk.
+   **More than one Gmail connector** (the routine for both mailboxes, since 16 Dec 2026): check each one this way
+   and work each job with the connector whose mailbox is the job's — never read one mailbox's job through the
+   other's Gmail.
 2. `python3 desk.py jobs <your mailbox address>` lists only that mailbox's jobs. Never claim a job for another
    mailbox: leave it for the Claude that has it. Take the job the message names, else the oldest:
    `python3 desk.py claim 12 > brief.json`. A 409 answer means another run has it: stop.

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { needsFire, fireText, passHash, mintPass, tokenHint, cloudView, cloudKeys, REFIRE_AFTER_MIN } from './enquiry-cloud.js';
+import { needsFire, fireText, fireTextAll, passHash, mintPass, tokenHint, cloudView, cloudKeys, REFIRE_AFTER_MIN, CLOUD_MAILBOXES, FETCH_MAILBOXES } from './enquiry-cloud.js';
 
 // Claude in the cloud for the Enquiry desk (enquiry-cloud.js): the start note, the pass, and when a waiting fetch is
 // started again. The routes are tested against a real Postgres in enquiry-pg.test.js.
@@ -54,6 +54,40 @@ test('the company routine\'s prompt: the company mailbox only, two values from t
   assert.match(p, /mppchd@gmail\.com/);
   assert.doesNotMatch(p, /dua\.anik/);
   assert.match(p, /JOB=<number> and\s+CI_JOB_TOKEN=<pass>/);
+  for (const route of ['/api/avs/robot/enquiry-desk/desk.py', '/api/avs/robot/enquiry-desk/procedure']) assert.ok(p.includes(route), route);
+  assert.match(p, /x-enquiry-job-token/);
+  assert.match(p, /Never send, reply, forward or draft/);
+  assert.doesNotMatch(p, /x-avs-robot-key|robot_key|execute_sql|supabase/i);
+});
+
+// Fetch from mail, both mailboxes at one press (owner, 16 Dec 2026): ONE routine on the owner's Claude, with both Gmail
+// connectors, started once for every job; each job carries its mailbox and its own pass.
+test('the routine for both mailboxes has keys of its own, and the one Fetch queues the company mailbox, then the trial one', () => {
+  assert.deepEqual({ ...cloudKeys('both') }, { url: 'enquiry_both_routine_fire_url', token: 'enquiry_both_routine_token' });
+  const all = CLOUD_MAILBOXES.flatMap(k => Object.values(cloudKeys(k)));
+  assert.equal(new Set(all).size, all.length);
+  assert.ok(!all.some(k => ['routine_fire_url', 'routine_token'].includes(k)));
+  assert.deepEqual([...FETCH_MAILBOXES], ['business', 'trial']);
+});
+
+test('the start note for both mailboxes gives each job its mailbox and its own pass, one block per job', () => {
+  const a = mintPass(); const b = mintPass();
+  const note = fireTextAll([
+    { id: 7, mailbox_email: 'mppchd@example.test', pass: a },
+    { id: 8, mailbox_email: 'trial@example.test', pass: b },
+  ]);
+  const blocks = note.split(/\n\s*\n/).slice(1);
+  assert.equal(blocks.length, 2);
+  assert.deepEqual(blocks[0].trim().split('\n'), ['JOB=7', 'MAILBOX=mppchd@example.test', `CI_JOB_TOKEN=${a}`]);
+  assert.deepEqual(blocks[1].trim().split('\n'), ['JOB=8', 'MAILBOX=trial@example.test', `CI_JOB_TOKEN=${b}`]);
+});
+
+test('the prompt for both mailboxes: three values per job, each job through its own mailbox\'s Gmail, read-only, CI Plant only through desk.py', () => {
+  const p = readFileSync(new URL('../../client/src/lib/enquiry-robot/both-routine-prompt.md', import.meta.url), 'utf8');
+  assert.match(p, /dua\.anik@gmail\.com/);
+  assert.match(p, /mppchd@gmail\.com/);
+  assert.match(p, /JOB=<number>, MAILBOX=<address> and CI_JOB_TOKEN=<pass>/);
+  assert.match(p, /Use only that connector for\s+this job/);
   for (const route of ['/api/avs/robot/enquiry-desk/desk.py', '/api/avs/robot/enquiry-desk/procedure']) assert.ok(p.includes(route), route);
   assert.match(p, /x-enquiry-job-token/);
   assert.match(p, /Never send, reply, forward or draft/);

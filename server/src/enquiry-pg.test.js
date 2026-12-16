@@ -1524,7 +1524,7 @@ describe('Enquiry desk — through the real app', {
       const adminView = (await call('admin', 'GET', '/costing/enquiry-desk')).body.cloud;
       assert.deepEqual(adminView.business, { linked: true, fire_url: link.fire_url, token_hint: '…n777' });
       assert.equal(adminView.trial.linked, false);
-      assert.deepEqual((await call('clerk', 'GET', '/costing/enquiry-desk')).body.cloud, { trial: { linked: false }, business: { linked: true } });
+      assert.deepEqual((await call('clerk', 'GET', '/costing/enquiry-desk')).body.cloud, { trial: { linked: false }, business: { linked: true }, both: { linked: false } });
       const twice = await call('admin', 'PUT', '/costing/enquiry-desk/cloud', { ...link, mailbox: 'trial' });
       assert.equal(twice.status, 400);
       assert.match(twice.body.error, /company mailbox/);
@@ -1579,6 +1579,91 @@ describe('Enquiry desk — through the real app', {
       fake.close();
       await call('admin', 'PUT', '/costing/enquiry-desk/settings', { in_use: 'trial' });
       await db.q(`DELETE FROM avs.settings WHERE key LIKE 'enquiry_%routine_%' OR key IN ('routine_fire_url', 'routine_token')`);
+      await closeOpenFetches();
+    }
+  });
+
+  // One Fetch from mail for both mailboxes (owner, 16 Dec 2026: "a consolidated button … one special schedule which is only
+  // going to hit by the trigger once that button is pressed").
+  test('Fetch from mail fetches both mailboxes: one routine start for both jobs, each with its own pass; no computer races it', async () => {
+    await db.q(fetchSql);
+    await closeOpenFetches();
+    const TRIAL = await boxEmail('trial');
+    const fires = [];
+    let answer = { status: 200, body: { type: 'routine_fire', claude_code_session_url: 'https://claude.ai/code/session_both' } };
+    const fake = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', d => { b += d; });
+      req.on('end', () => {
+        fires.push({ url: req.url, headers: req.headers, body: JSON.parse(b || '{}') });
+        res.writeHead(answer.status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify(answer.body));
+      });
+    });
+    await new Promise(r => fake.listen(0, '127.0.0.1', r));
+    const fireUrl = `http://127.0.0.1:${fake.address().port}/v1/claude_code/routines/trig_both01/fire`;
+    const blocks = fire => fire.body.text.split(/\n\s*\n/).slice(1).map(b => Object.fromEntries(b.trim().split('\n').map(l => l.split(/=(.*)/s).slice(0, 2))));
+    try {
+      // Not linked yet: one press queues both mailboxes, each read as before (the office, the Mac).
+      const plain = await call('clerk', 'POST', '/costing/enquiry-desk/fetch', { mailbox: 'all' });
+      assert.equal(plain.status, 201, JSON.stringify(plain.body));
+      assert.equal(plain.body.linked, false);
+      assert.deepEqual(plain.body.jobs.map(j => [j.mailbox_email, j.fire_status]), [[BIZ, 'office'], [TRIAL, 'waiting']]);
+      assert.equal(fires.length, 0);
+      await closeOpenFetches();
+
+      // An admin links the routine for both mailboxes, under its own keys.
+      const link = { mailbox: 'both', fire_url: 'https://api.anthropic.com/v1/claude_code/routines/trig_both7q/fire', token: 'sk-ant-oat01-bothtoken55' };
+      assert.equal((await call('clerk', 'PUT', '/costing/enquiry-desk/cloud', link)).status, 403);
+      const saved = await call('admin', 'PUT', '/costing/enquiry-desk/cloud', link);
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      assert.deepEqual((await call('clerk', 'GET', '/costing/enquiry-desk')).body.cloud.both, { linked: true });
+      assert.match((await call('admin', 'PUT', '/costing/enquiry-desk/cloud', { ...link, mailbox: 'trial' })).body.error, /both mailboxes/);
+      await db.q(`UPDATE avs.settings SET value = $1 WHERE key = 'enquiry_both_routine_fire_url'`, [fireUrl]);
+
+      // One press: a job per mailbox, ONE start, each job with its mailbox and its own pass.
+      const f = await call('clerk', 'POST', '/costing/enquiry-desk/fetch', { mailbox: 'all' });
+      assert.equal(f.status, 201, JSON.stringify(f.body));
+      assert.equal(f.body.linked, true);
+      assert.equal(f.body.cloud.ok, true);
+      assert.deepEqual(f.body.jobs.map(j => [j.mailbox_email, j.fire_status]), [[BIZ, 'cloud'], [TRIAL, 'cloud']]);
+      assert.equal(fires.length, 1);
+      assert.equal(fires[0].headers.authorization, 'Bearer sk-ant-oat01-bothtoken55');
+      const [b1, b2] = blocks(fires[0]);
+      assert.deepEqual([+b1.JOB, b1.MAILBOX, +b2.JOB, b2.MAILBOX], [f.body.jobs[0].id, BIZ, f.body.jobs[1].id, TRIAL]);
+      assert.notEqual(b1.CI_JOB_TOKEN, b2.CI_JOB_TOKEN);
+      // Each pass opens its own job only.
+      const claimWith = (id, pass) => fetch(`${base}/avs/robot/enquiry-jobs/${id}/claim`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-enquiry-job-token': pass }, body: '{}' });
+      assert.equal((await claimWith(+b2.JOB, b1.CI_JOB_TOKEN)).status, 403);
+      // Neither watcher is told a job waits while the cloud has just been started for it.
+      assert.deepEqual((await waiting('trial')).body, { waiting: false });
+      assert.deepEqual((await waiting('business')).body, { waiting: false });
+      const trialClaim = await claimWith(+b2.JOB, b2.CI_JOB_TOKEN);
+      assert.equal(trialClaim.status, 200);
+      assert.equal((await trialClaim.json()).mailbox.email, TRIAL);
+
+      // Pressed again while both are open: no new jobs and no new start.
+      const again = await call('clerk', 'POST', '/costing/enquiry-desk/fetch', { mailbox: 'all' });
+      assert.equal(again.status, 200);
+      assert.deepEqual(again.body.jobs.map(j => j.id), f.body.jobs.map(j => j.id));
+      assert.equal(again.body.cloud, null);
+      assert.equal(fires.length, 1);
+      // A start older than the wait is the watchers' again.
+      await db.q(`UPDATE enquiry_jobs SET brief = brief || jsonb_build_object('fired_at', (now() - interval '20 minutes')::text) WHERE id = $1`, [+b1.JOB]);
+      assert.deepEqual((await waiting('business')).body, { waiting: true });
+      await closeOpenFetches();
+
+      // A start that fails is said, and the company job is still the office AVS's to take.
+      answer = { status: 429, body: { error: { message: 'rate limited' } } };
+      const failed = await call('clerk', 'POST', '/costing/enquiry-desk/fetch', { mailbox: 'all' });
+      assert.equal(failed.body.cloud.ok, false);
+      assert.deepEqual(failed.body.jobs.map(j => j.fire_status), ['cloud_failed', 'cloud_failed']);
+      assert.equal((await db.one('SELECT avs.take_enquiry_fetch() AS t')).t.job_id, failed.body.jobs[0].id);
+      assert.ok(fires.every(x => x.url.includes('trig_both01')));
+    } finally {
+      fake.close();
+      await db.q(`DELETE FROM avs.settings WHERE key LIKE 'enquiry_%routine_%'`);
       await closeOpenFetches();
     }
   });

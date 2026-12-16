@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchWaitText, fetchQueuedText } from '../../client/src/lib/enquiryUi.js';
+import { fetchWaitText, fetchQueuedText, fetchAllText } from '../../client/src/lib/enquiryUi.js';
 
 // What the desk says while a Fetch waits (owner, 14 Nov 2026, "Cloud trigger instead"). The office computer is Windows,
 // with no watcher: a company-mailbox Fetch starts at once only through the company's cloud routine, and without it the
@@ -33,4 +33,25 @@ test('a trial-mailbox fetch waits for the Mac, which starts within a minute', ()
 test('pressing Fetch says who reads the mail and when', () => {
   assert.equal(fetchQueuedText('business', 51), "Fetch queued (job 51) — the office computer's next AVS run reads it (7:30 am, 1 pm, 3:30 pm or 5:30 pm)");
   assert.match(fetchQueuedText('trial', 52), /^Fetch queued \(job 52\) — the Mac starts within a minute when it is on/);
+});
+
+// One Fetch from mail for both mailboxes (owner, 16 Dec 2026).
+test('Fetch from mail says what happened to both mailboxes', () => {
+  const jobs = [{ id: 61, mailbox: 'business', mailbox_email: 'mppchd@example.test' }, { id: 62, mailbox: 'trial', mailbox_email: 'trial@example.test' }];
+  const ok = fetchAllText({ jobs, linked: true, cloud: { ok: true } });
+  assert.equal(ok.tone, 'success');
+  assert.match(ok.text, /jobs 61 and 62/);
+  assert.match(ok.text, /both mailboxes in the cloud/);
+  const bad = fetchAllText({ jobs, linked: true, cloud: { ok: false, error: 'rate limited' } });
+  assert.equal(bad.tone, 'error');
+  assert.match(bad.text, /did not start: rate limited/);
+  assert.match(fetchAllText({ jobs, linked: true, cloud: null }).text, /already with Claude/);
+  const old = fetchAllText({ jobs, linked: false, cloud: null });
+  assert.match(old.text, /mppchd@example\.test: the office computer's next AVS run/);
+  assert.match(old.text, /trial@example\.test: the Mac, within a minute/);
+});
+
+test('a fetch whose cloud start failed does not ask to link Claude when the routine for both mailboxes is linked', () => {
+  const t = fetchWaitText({ mailbox: 'trial', fire_status: 'cloud_failed', fire_error: 'x' }, { trial: { linked: false }, both: { linked: true } });
+  assert.doesNotMatch(t, /link Claude/);
 });

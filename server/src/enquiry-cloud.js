@@ -27,14 +27,20 @@ export const PASS_HOURS = 3;
 const KEYS_BY_MAILBOX = Object.freeze({
   trial: Object.freeze({ url: 'enquiry_routine_fire_url', token: 'enquiry_routine_token' }),
   business: Object.freeze({ url: 'enquiry_business_routine_fire_url', token: 'enquiry_business_routine_token' }),
+  // One routine for both mailboxes (owner, 16 Dec 2026: "my Claude is connected with both dua.anik as well as mppchd, so we
+  // just need a consolidated button … one special schedule which is only going to hit by the trigger once that button is
+  // pressed"): on the owner's account, with both Gmail connectors. Fetch from mail starts it once, for both mailboxes' jobs.
+  both: Object.freeze({ url: 'enquiry_both_routine_fire_url', token: 'enquiry_both_routine_token' }),
 });
 export const CLOUD_MAILBOXES = Object.freeze(Object.keys(KEYS_BY_MAILBOX));
+// The real mailboxes, in the order the one Fetch queues them.
+export const FETCH_MAILBOXES = Object.freeze(['business', 'trial']);
 export const CLOUD_KEYS = KEYS_BY_MAILBOX.trial;
-const MAILBOX_NAME = { trial: 'trial mailbox', business: 'company mailbox' };
+const MAILBOX_NAME = { trial: 'trial mailbox', business: 'company mailbox', both: 'routine for both mailboxes' };
 // A mailbox's own keys in avs.settings.
 export function cloudKeys(mailbox) {
   const keys = KEYS_BY_MAILBOX[mailbox];
-  if (!keys) throw Object.assign(new Error('Which mailbox — business or trial?'), { status: 400 });
+  if (!keys) throw Object.assign(new Error('Which mailbox — business, trial or both?'), { status: 400 });
   return keys;
 }
 export const CLOUD_RUNNER = 'Claude (cloud)';
@@ -78,7 +84,7 @@ export const cloudView = (cfg, admin) => ({
 // photos, on the same company account), or the other mailbox's (its Gmail is the other mailbox).
 export async function saveCloudLink({ mailbox = 'trial', fire_url, token: tokenIn }, user) {
   const keys = KEYS_BY_MAILBOX[mailbox];
-  if (!keys) return { problem: 'Which mailbox — business or trial?' };
+  if (!keys) return { problem: 'Which mailbox — business, trial or both?' };
   const url = fire_url == null ? null : String(fire_url).trim();
   const token = tokenIn == null ? null : String(tokenIn).trim();
   const problem = setupProblem({ routine_fire_url: url, routine_token: token });
@@ -109,6 +115,14 @@ export function fireText(job, pass) {
   ].join('\n');
 }
 
+// The start note of the routine for both mailboxes: each job with its mailbox and its own pass, one block per job.
+export function fireTextAll(jobs) {
+  return [
+    `CI Plant enquiry desk: fetch jobs ${jobs.map(j => j.id).join(' and ')}, one per mailbox. Work each with the Gmail of its MAILBOX.`,
+    ...jobs.map(j => ['', `JOB=${j.id}`, `MAILBOX=${j.mailbox_email}`, `CI_JOB_TOKEN=${j.pass}`].join('\n')),
+  ].join('\n');
+}
+
 // Start the job's mailbox's cloud routine for a fetch job. The pass is stored before the start: the routine can claim
 // within seconds.
 export async function fireCloud(job, by, link = null) {
@@ -122,6 +136,26 @@ export async function fireCloud(job, by, link = null) {
   const note = out.ok ? { fired_at: at, fired_by: by, session_url: out.session_url || null, fire_error: null }
     : { fire_failed_at: at, fired_by: by, fire_error: out.error || 'Claude did not start' };
   await q(`UPDATE enquiry_jobs SET fire_status = $2, brief = brief || $3::jsonb WHERE id = $1`, [job.id, out.ok ? 'cloud' : 'cloud_failed', note]);
+  return out;
+}
+
+// Start the routine for both mailboxes once, for several fetch jobs (one per mailbox): each job gets its own pass, stored
+// before the start, and each is marked started or failed.
+export async function fireCloudAll(jobs, by, link) {
+  if (!cloudLinked(link)) return { ok: false, status: 'not_linked', error: 'Claude in the cloud is not linked for both mailboxes yet.' };
+  const until = new Date(Date.now() + PASS_HOURS * 3600e3).toISOString();
+  const withPass = [];
+  for (const job of jobs) {
+    const pass = mintPass();
+    await q(`UPDATE enquiry_jobs SET brief = brief || $2::jsonb WHERE id = $1`, [job.id, { pass_sha256: passHash(pass), pass_until: until }]);
+    withPass.push({ ...job, pass });
+  }
+  const out = await fireRoutine(link, fireTextAll(withPass));
+  const at = new Date().toISOString();
+  const note = out.ok ? { fired_at: at, fired_by: by, session_url: out.session_url || null, fire_error: null }
+    : { fire_failed_at: at, fired_by: by, fire_error: out.error || 'Claude did not start' };
+  await q(`UPDATE enquiry_jobs SET fire_status = $2, brief = brief || $3::jsonb WHERE id = ANY($1::int[])`,
+    [jobs.map(j => j.id), out.ok ? 'cloud' : 'cloud_failed', note]);
   return out;
 }
 
@@ -173,13 +207,48 @@ export async function startFetch({ user = null, by, auto = false, mailbox = null
     const cloud = tryCloud && needsFire(open) ? await fireCloud(target(open.id), by, link) : null;
     return { job: { id: open.id }, already: true, cloud };
   }
+  const job = await queueFetch(box, { user, by, auto });
+  const cloud = tryCloud ? await fireCloud(target(job.id), by, link) : null;
+  return { job: { id: job.id }, already: false, cloud };
+}
+
+// A new fetch job for a mailbox: from the last finished fetch of that mailbox (a day's overlap), else fetch_days back.
+async function queueFetch(box, { user = null, by, auto = false, note = '' }) {
+  const office = box.key === 'business';
   const s = await one('SELECT fetch_days FROM enquiry_settings WHERE id = 1');
   const last = await one(`SELECT finished_at FROM enquiry_jobs WHERE kind = 'fetch' AND mailbox_email = $1 AND status = 'done' ORDER BY id DESC LIMIT 1`, [box.email]);
   const since = new Date((last?.finished_at ? new Date(last.finished_at).getTime() : Date.now() - (s?.fetch_days || 7) * 864e5) - 864e5);
   const job = await one(`INSERT INTO enquiry_jobs (kind, mailbox, mailbox_email, brief, queued_by, queued_by_name, fire_status)
                          VALUES ('fetch', $1, $2, $3, $4, $5, $6) RETURNING id`,
   [box.key, box.email, { since: plantDateStr(since) }, user?.id ?? null, by, office ? 'office' : 'waiting']);
-  await audit('enquiry_job', job.id, 'fetch', `Fetch enquiries — job ${job.id}${auto ? ' (timer)' : ''}${office ? ' (office computer)' : ''}`, q, by);
-  const cloud = tryCloud ? await fireCloud(target(job.id), by, link) : null;
-  return { job: { id: job.id }, already: false, cloud };
+  await audit('enquiry_job', job.id, 'fetch', `Fetch enquiries — job ${job.id}${auto ? ' (timer)' : ''}${office ? ' (office computer)' : ''}${note}`, q, by);
+  return job;
+}
+
+// Fetch from mail (owner, 16 Dec 2026): both mailboxes at one press. Each mailbox gets its own fetch job (an open one is
+// kept, as for one mailbox). With the routine for both mailboxes linked, it is started ONCE for every job that needs a
+// start, each job with its own pass; the office AVS still takes a company job that start could not. Not linked: each
+// mailbox is fetched as before (startFetch) — its own routine, the office computer or the Mac.
+export async function startFetchAll({ user = null, by }) {
+  const link = await cloudLink('both');
+  if (!cloudLinked(link)) {
+    const each = [];
+    for (const mailbox of FETCH_MAILBOXES) each.push({ mailbox, ...await startFetch({ user, by, mailbox }) });
+    const ok = each.filter(x => x.job);
+    if (!ok.length) return { error: each.map(x => x.error).filter(Boolean).join(' ') || 'No mailbox to fetch.', status: 409 };
+    return { jobs: ok.map(x => ({ id: x.job.id, mailbox: x.mailbox, already: x.already, cloud: x.cloud })), cloud: null, linked: false };
+  }
+  const boxes = await q(`SELECT key, email FROM enquiry_mailboxes WHERE key = ANY($1) ORDER BY array_position($1, key)`, [[...FETCH_MAILBOXES]]);
+  if (!boxes.length) return { error: 'No mailbox is set up on the desk.', status: 409 };
+  const jobs = [];
+  const toStart = [];
+  for (const box of boxes) {
+    const open = await one(`SELECT id, status, fire_status, brief FROM enquiry_jobs
+                             WHERE kind = 'fetch' AND mailbox_email = $1 AND status IN ('queued', 'working') ORDER BY id LIMIT 1`, [box.email]);
+    const id = open ? open.id : (await queueFetch(box, { user, by, note: ' (both mailboxes)' })).id;
+    jobs.push({ id, mailbox: box.key, already: !!open });
+    if (!open || needsFire(open)) toStart.push({ id, mailbox: box.key, mailbox_email: box.email });
+  }
+  const cloud = toStart.length ? await fireCloudAll(toStart, by, link) : null;
+  return { jobs, cloud, linked: true };
 }
