@@ -475,3 +475,44 @@ export function autoCostLines(r) {
 // The toast's tone: error when anything failed, info when there is more to read, else success.
 export const autoCostTone = r => (r.failed?.length ? 'error' : r.held?.length || r.skipped?.length || Number(r.left) > 0 ? 'info' : 'success');
 export const approveTone = r => (replyFailed(r) ? 'error' : approveSummary(r).length > 1 ? 'info' : 'success');
+
+// A fetch's progress bar (owner, 16 Dec 2026: "after I fetch from email, just give me a progress bar", like AVS and the
+// COA register). From the job's status and its running tally (`live`, kept as Claude files): { pct, tone, text }.
+// tone: run | ok | bad. Mails already on the desk are never filed again; the bar says how many were skipped as such.
+const countOf = (k, one, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+export function fetchProgress(job) {
+  const live = job?.live || {};
+  const r = job?.result || {};
+  const already = Number(live.already ?? r.skipped) || 0;
+  const made = Number(live.enquiries) || 0;
+  const mails = Number(live.mails ?? r.filed) || 0;
+  const again = Number(live.asked_again) || 0;
+  const counters = Number(live.counters ?? r.counters) || 0;
+  const tally = [
+    made ? `${countOf(made, 'new enquiry', 'new enquiries')}` : mails ? `${countOf(mails, 'mail')} filed` : null,
+    again ? `${again} asked again (marked on their row)` : null,
+    counters ? `${countOf(counters, 'counter-offer')}` : null,
+    already ? `${already} already on the desk — not filed again` : null,
+  ].filter(Boolean).join(' · ');
+  if (!job) return { pct: 0, tone: 'run', text: '' };
+  if (job.status === 'done') return { pct: 100, tone: 'ok', text: `Done — ${tally || 'no new enquiries'}` };
+  if (job.status === 'failed') return { pct: 100, tone: 'bad', text: `Failed: ${job.error || 'Claude reported a failure'}` };
+  if (job.status === 'cancelled') return { pct: 100, tone: 'bad', text: 'Cancelled' };
+  if (job.status === 'working') {
+    const calls = Number(live.calls) || 0;
+    return { pct: Math.min(90, 30 + calls * 15), tone: 'run', text: `Reading the mail and filing…${tally ? ` So far: ${tally}` : ''}` };
+  }
+  if (job.fire_status === 'cloud') return { pct: 12, tone: 'run', text: 'Claude is starting in the cloud…' };
+  if (job.fire_status === 'cloud_failed') return { pct: 5, tone: 'bad', text: `Claude did not start${job.fire_error ? `: ${job.fire_error}` : ''}` };
+  return { pct: 5, tone: 'run', text: 'Waiting for Claude to start…' };
+}
+
+// The fetches of the latest press of Fetch from mail: the newest fetch job and those queued with it (one per mailbox).
+export function latestPress(jobs) {
+  const fetches = (jobs || []).filter(j => j.kind === 'fetch');
+  if (!fetches.length) return [];
+  const t0 = new Date(fetches[0].queued_at).getTime();
+  const seen = new Set();
+  return fetches.filter(j => Math.abs(new Date(j.queued_at).getTime() - t0) < 120000 && !seen.has(j.mailbox) && seen.add(j.mailbox))
+    .sort((a, b) => (a.mailbox === 'business' ? -1 : 1) - (b.mailbox === 'business' ? -1 : 1));
+}

@@ -1642,6 +1642,16 @@ describe('Enquiry desk — through the real app', {
       const trialClaim = await claimWith(+b2.JOB, b2.CI_JOB_TOKEN);
       assert.equal(trialClaim.status, 200);
       assert.equal((await trialClaim.json()).mailbox.email, TRIAL);
+      // As Claude files, the job keeps a tally for the desk's progress bar; a mail on the desk before is not filed again.
+      const fileWith = (pass, mails) => fetch(`${base}/avs/robot/enquiry-jobs/${b2.JOB}/mails`, {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-enquiry-job-token': pass }, body: JSON.stringify({ mails }) });
+      const mail = { gmail_message_id: 'm-both-1', subject: 'Rates please', from_email: 'buyer@example-pharma.test', customer_name: 'Example Pharma Ltd',
+        items: [{ product_name: 'BOTH TEST CARTON', size_text: '60x30x90', quantities: [10000] }] };
+      assert.equal((await fileWith(b2.CI_JOB_TOKEN, [mail])).status, 200);
+      const twice = await (await fileWith(b2.CI_JOB_TOKEN, [mail])).json();
+      assert.deepEqual(twice.skipped, ['m-both-1'], 'the same mail is never filed again');
+      const live = (await call('clerk', 'GET', '/costing/enquiry-desk')).body.jobs.find(j => j.id === +b2.JOB).live;
+      assert.deepEqual({ ...live }, { calls: 2, mails: 1, enquiries: 1, asked_again: 0, already: 1 });
 
       // Pressed again while both are open: no new jobs and no new start.
       const again = await call('clerk', 'POST', '/costing/enquiry-desk/fetch', { mailbox: 'all' });

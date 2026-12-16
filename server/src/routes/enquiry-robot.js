@@ -155,6 +155,16 @@ r.post('/avs/robot/enquiry-jobs/:id/claim', async (req, res, next) => {
 // A Fetch files what it read: [{ gmail_message_id, gmail_thread_id, subject, from_name, from_email, received_at,
 // body_text, attachments: [{ name, mime, size }], view_url, summary, customer_name, contact_name, contact_email,
 // items: [{ product_name, size_text, style, board, gsm, colours, coating, specs, quantities, target_price, notes }] }]
+// A fetch's running tally, for the desk's progress bar (owner, 16 Dec 2026: "after I fetch from email, just give me a
+// progress bar"): brief.live = { calls, mails, enquiries, asked_again, already, counters }, added to as each call files.
+// `already` counts mails on the desk before — never filed again.
+async function tallyJob(qc, id, add) {
+  const cur = (await qc(`SELECT brief->'live' AS live FROM enquiry_jobs WHERE id = $1`, [id]))[0]?.live || {};
+  const live = { ...cur };
+  for (const [k, v] of Object.entries(add)) live[k] = (Number(live[k]) || 0) + v;
+  await qc(`UPDATE enquiry_jobs SET brief = jsonb_set(COALESCE(brief, '{}'::jsonb), '{live}', $2::jsonb) WHERE id = $1`, [id, JSON.stringify(live)]);
+}
+
 r.post('/avs/robot/enquiry-jobs/:id/mails', async (req, res, next) => {
   // the costing's budget counts from here: the filing below takes part of the call's 30 s
   const started = Date.now();
@@ -205,6 +215,10 @@ r.post('/avs/robot/enquiry-jobs/:id/mails', async (req, res, next) => {
         filed.push({ gmail_message_id: m.gmail_message_id, enquiries: made, asked_again: again });
       }
       if (filed.length) await audit('enquiry_job', id, 'file', `Job ${id} — ${filed.length} mail${filed.length === 1 ? '' : 's'} filed`, qc, req.robotName);
+      await tallyJob(qc, id, {
+        calls: 1, mails: filed.length, enquiries: filed.reduce((n, f) => n + f.enquiries.length, 0),
+        asked_again: filed.reduce((n, f) => n + f.asked_again.length, 0), already: skipped.length,
+      });
       return { filed, skipped, refused, same_mail: sameMail };
     });
     // The desk costs what was filed by itself, then hears of it (bell + phone, the Costing logins) — neither ever fails the
@@ -255,6 +269,7 @@ r.post('/avs/robot/enquiry-jobs/:id/counters', async (req, res, next) => {
         if (r0.why) refused.push({ enquiry_no: no, why: r0.why }); else filed.push(no);
       }
       if (filed.length) await audit('enquiry_job', id, 'counter', `Job ${id} — counter filed for ${filed.length} enquir${filed.length === 1 ? 'y' : 'ies'}`, qc, req.robotName);
+      await tallyJob(qc, id, { calls: 1, counters: filed.length });
       return { mail_id: mail.id, filed, refused };
     });
     if (out.filed.length) await notifyNewEnquiriesSoft();

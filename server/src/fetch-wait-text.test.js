@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchWaitText, fetchQueuedText, fetchAllText } from '../../client/src/lib/enquiryUi.js';
+import { fetchWaitText, fetchQueuedText, fetchAllText, fetchProgress, latestPress } from '../../client/src/lib/enquiryUi.js';
 
 // What the desk says while a Fetch waits (owner, 14 Nov 2026, "Cloud trigger instead"). The office computer is Windows,
 // with no watcher: a company-mailbox Fetch starts at once only through the company's cloud routine, and without it the
@@ -54,4 +54,31 @@ test('Fetch from mail says what happened to both mailboxes', () => {
 test('a fetch whose cloud start failed does not ask to link Claude when the routine for both mailboxes is linked', () => {
   const t = fetchWaitText({ mailbox: 'trial', fire_status: 'cloud_failed', fire_error: 'x' }, { trial: { linked: false }, both: { linked: true } });
   assert.doesNotMatch(t, /link Claude/);
+});
+
+// The progress bar after Fetch from mail (owner, 16 Dec 2026), like AVS and the COA register.
+test('the fetch bar moves with the job and says how many mails were already on the desk — never filed again', () => {
+  assert.equal(fetchProgress({ status: 'queued', fire_status: 'cloud' }).pct, 12);
+  const mid = fetchProgress({ status: 'working', live: { calls: 2, mails: 3, enquiries: 5, already: 2 } });
+  assert.equal(mid.pct, 60);
+  assert.match(mid.text, /5 new enquiries/);
+  assert.match(mid.text, /2 already on the desk — not filed again/);
+  assert.equal(fetchProgress({ status: 'working', live: { calls: 40 } }).pct, 90, 'never full before it is done');
+  const done = fetchProgress({ status: 'done', live: { calls: 1, already: 4 } });
+  assert.deepEqual([done.pct, done.tone], [100, 'ok']);
+  assert.match(done.text, /4 already on the desk/);
+  assert.equal(fetchProgress({ status: 'failed', error: 'x' }).tone, 'bad');
+  assert.match(fetchProgress({ status: 'done', result: { filed: 2, skipped: 1 } }).text, /2 mails filed · 1 already on the desk/);
+});
+
+test('the latest press is the newest fetch and the one queued with it, company mailbox first', () => {
+  const t = '2026-12-16T10:00:00Z';
+  const jobs = [
+    { id: 9, kind: 'fetch', mailbox: 'trial', queued_at: t },
+    { id: 8, kind: 'fetch', mailbox: 'business', queued_at: '2026-12-16T09:59:58Z' },
+    { id: 7, kind: 'draft', mailbox: 'trial', queued_at: t },
+    { id: 6, kind: 'fetch', mailbox: 'trial', queued_at: '2026-12-16T08:00:00Z' },
+  ];
+  assert.deepEqual(latestPress(jobs).map(j => j.id), [8, 9]);
+  assert.deepEqual(latestPress([]), []);
 });

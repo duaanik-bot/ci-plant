@@ -16,13 +16,13 @@
 // person sends it from Gmail. With the mailbox's Gmail connected (Settings › Connect Gmail, 11 Nov 2026) CI Plant's
 // server saves that draft itself the moment Send quotation is pressed — no robot for drafts. Finalise and Mark as sent need the Management right.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Calculator, Check, Copy, ExternalLink, Inbox, Layers, Lock, LockOpen, Mail, PackageCheck, Plus, RefreshCw, RotateCcw, Send, Settings, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Calculator, Check, CheckCircle2, Copy, ExternalLink, Inbox, Layers, Lock, LockOpen, Mail, PackageCheck, Plus, RefreshCw, RotateCcw, Send, Settings, Trash2, X } from 'lucide-react';
 import { api } from '../../api.js';
 import { storage } from '../../lib/safeStorage.js';
 import { isCardTier, useTier } from '../../lib/tier.js';
 import { Button, Checkbox, DataTable, Field, Input, Modal, Select, SelectionDock, SubTabs, Textarea, useToast } from '../../components/ui.jsx';
 import {
-  BANDS, BAND_STEPS, COST_STAGES, DECISION_ROW, DESK_STAGES, awaitsDecision, batchesOf, bookedPL, customersOf, dashboardOf, decisionOf, decisionSummary, DESK_TABS, PILL_TONE, PRICE_STAGES, QUOTE_LABEL, QUOTE_TONE, STAGE_BACKWARD, STAGE_TONE, adjustPrice, bandOf, rowsOfTab, approveSummary, approveTone, autoCostLines, autoCostTone, autoPill, dateText, fetchAllText, fetchWaitText, heldLine, mailboxNote, mailboxTag,
+  BANDS, BAND_STEPS, COST_STAGES, DECISION_ROW, DESK_STAGES, awaitsDecision, batchesOf, bookedPL, customersOf, dashboardOf, decisionOf, decisionSummary, DESK_TABS, PILL_TONE, PRICE_STAGES, QUOTE_LABEL, QUOTE_TONE, STAGE_BACKWARD, STAGE_TONE, adjustPrice, bandOf, rowsOfTab, approveSummary, approveTone, autoCostLines, autoCostTone, autoPill, dateText, fetchAllText, fetchProgress, fetchWaitText, latestPress, heldLine, mailboxNote, mailboxTag,
   moveSummary, moveTone, quantitiesText, replyLine, qtyText, rupees, startsFresh, whereText,
 } from '../../lib/enquiryUi.js';
 import COMPANY_ROUTINE_PROMPT from '../../lib/enquiry-robot/company-routine-prompt.md?raw';
@@ -108,6 +108,50 @@ function JobLine({ job, cloud }) {
         <a href={job.session_url} target="_blank" rel="noreferrer" className="ml-1 font-bold text-brand-600 hover:underline">Watch the run</a>
       )}
     </span>
+  );
+}
+
+// The progress of the latest Fetch from mail, one bar per mailbox (owner, 16 Dec 2026: "after I fetch from email, just
+// give me a progress bar", as AVS and the COA register have). It stays while a fetch is open and for 15 minutes after,
+// or until ✕. A mail already on the desk is never filed again; the line under the bar says how many such were skipped.
+function FetchProgress({ jobs, cloud, onHide }) {
+  if (!jobs.length) return null;
+  return (
+    <div className="glass mb-3 rounded-2xl px-3 py-2.5 sm:mb-4">
+      <div className="mb-1.5 flex items-center justify-between">
+        <span className="text-xs font-bold text-slate-700">Fetch from mail</span>
+        <button type="button" className="text-slate-400 hover:text-slate-600" title="Hide" onClick={onHide}><X size={14} /></button>
+      </div>
+      <div className="space-y-2">
+        {jobs.map(j => {
+          const p = fetchProgress(j);
+          const waitingOffCloud = j.status === 'queued' && !['cloud', 'cloud_failed'].includes(j.fire_status);
+          const text = waitingOffCloud ? fetchWaitText(j, cloud) : p.text;
+          const bar = p.tone === 'ok' ? 'bg-emerald-500' : p.tone === 'bad' ? 'bg-red-400' : 'bg-brand-500';
+          const cls = p.tone === 'ok' ? 'text-emerald-700' : p.tone === 'bad' ? 'text-red-700' : 'text-brand-700';
+          return (
+            <div key={j.id}>
+              <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
+                <span className="font-semibold">{j.mailbox_email}</span>
+                <span>job {j.id}{p.tone === 'run' && p.pct > 0 ? ` · ${p.pct}%` : ''}</span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={p.pct} aria-valuemin={0} aria-valuemax={100}>
+                <div className={`h-full rounded-full transition-all duration-700 ${bar} ${p.tone === 'run' ? 'animate-pulse' : ''}`} style={{ width: `${Math.max(3, p.pct)}%` }} />
+              </div>
+              <div className={`mt-1 flex items-center gap-1.5 text-xs font-semibold ${cls}`}>
+                {p.tone === 'run' && <RefreshCw size={12} className="animate-spin" />}
+                {p.tone === 'ok' && <CheckCircle2 size={12} />}
+                {p.tone === 'bad' && <AlertTriangle size={12} />}
+                <span>{text}</span>
+                {j.session_url && ['queued', 'working'].includes(j.status) && (
+                  <a href={j.session_url} target="_blank" rel="noreferrer" className="ml-1 font-bold text-brand-600 hover:underline">Watch the run</a>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -567,12 +611,18 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
 
   // While a fetch is with Claude, look again every few seconds.
   const lastFetch = desk?.jobs?.find(j => j.kind === 'fetch');
+  const press = latestPress(desk?.jobs);
+  const pressOpen = press.some(j => ['queued', 'working'].includes(j.status));
+  const pressKey = press.map(j => `${j.id}:${j.status}`).join(',');
+  const [hiddenPress, setHiddenPress] = useState(null);
+  const pressRecent = press.length && (pressOpen || press.some(j => j.finished_at && Date.now() - new Date(j.finished_at).getTime() < 15 * 60000));
+  const showPress = !!pressRecent && hiddenPress !== press.map(j => j.id).join(',');
   useEffect(() => {
     clearInterval(poll.current);
-    if (!lastFetch || !['queued', 'working'].includes(lastFetch.status)) return undefined;
-    poll.current = setInterval(() => { reload(); }, 6000);
+    if (!pressOpen) return undefined;
+    poll.current = setInterval(() => { reload(); }, 5000);
     return () => clearInterval(poll.current);
-  }, [lastFetch?.id, lastFetch?.status, reload]);
+  }, [pressKey, pressOpen, reload]);
 
   // Fetch from mail = both mailboxes at one press (owner, 16 Dec 2026: "a consolidated button … check from both the emails
   // whatever latest inquiries do we have"): one routine on the owner's Claude reads both when it is linked.
@@ -1093,6 +1143,7 @@ export default function EnquiryDesk({ boot, customers = [], focus = null }) {
       {/* The mailbox bar (owner, 9 Dec 2026: "a big bar over there taking a lot of space"): on a phone it stood ~410px tall —
           the badge, a wrapped status line running under three full-size buttons. Now the mailbox and the three buttons share
           one or two short rows, short labels on a phone, and the last fetch is a single small line at the end. */}
+      {showPress && <FetchProgress jobs={press} cloud={desk.cloud} onHide={() => setHiddenPress(press.map(j => j.id).join(','))} />}
       <div className="glass mb-3 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-2xl px-2.5 py-2 sm:mb-4 sm:p-3">
         <MailboxBadge box={desk.in_use} />
         <div className="order-last min-w-0 basis-full truncate text-[11px] sm:order-none sm:basis-0 sm:flex-1 sm:whitespace-normal">

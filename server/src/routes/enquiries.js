@@ -210,7 +210,7 @@ const settings = () => one('SELECT terms, opening, closing, fetch_days, auto_cos
 // The cloud start as the desk shows it — never the pass (brief.pass_sha256 stays on the server).
 const JOB_COLS = `j.id, j.kind, j.mailbox, j.mailbox_email, j.quotation_id, j.status, j.error, j.result, j.fire_status,
   j.queued_by_name, j.claimed_by, j.queued_at, j.claimed_at, j.finished_at,
-  j.brief->>'fired_at' AS fired_at, j.brief->>'session_url' AS session_url, j.brief->>'fire_error' AS fire_error`;
+  j.brief->>'fired_at' AS fired_at, j.brief->>'session_url' AS session_url, j.brief->>'fire_error' AS fire_error, j.brief->'live' AS live`;
 
 // A mailbox's Gmail link as the desk shows it (never the token).
 const linkOf = key => one('SELECT * FROM gmail_links WHERE mailbox = $1', [key]);
