@@ -29,6 +29,7 @@ import { canAccess, canAccessSection, isFluenceOnly } from '../modules.js';
 import { useTier } from '../lib/tier.js';
 import { storage } from '../lib/safeStorage.js';
 import { hrApi, levelAtLeast } from '../lib/hr.js';
+import { BellChanges, CHANGED_EVENT } from '../pages/hr/lineChanges.jsx';
 
 // Module sequence per Anik: Overview → Sales → Production → Live Floor → Supply → Finance → Admin,
 // where Supply carries the chain to its end — Procurement, Warehouse, Dispatch, Accounts.
@@ -143,7 +144,7 @@ const IDLE_PILL =
 
 // Notification Center — personal inbox + approval desk + the
 // dashboard's critical / action needed / completed today.
-function NotificationBell() {
+function NotificationBell({ hrLevel = null }) {
   // Portalled to <body>, and that is load bearing rather than tidiness. The
   // trigger now lives inside the top bar, and the top bar is a `glass` element —
   // a backdrop-filtered ancestor becomes the backdrop ROOT for everything inside
@@ -163,6 +164,19 @@ function NotificationBell() {
   const bellUser = auth.user;
   const acksMrp = !isFluenceOnly(bellUser) && canAccess(bellUser, 'fluence')
     && (bellUser?.role === 'admin' || Number(bellUser?.is_management) === 1);
+  // Payroll: one person's entries corrected after submit, waiting for the MD, and the answers to one's own (2026-12-16).
+  // Asked only for a login that holds an HR level.
+  const [payroll, setPayroll] = useState(null);
+  const loadPayroll = () => (hrLevel ? hrApi.lineChanges().then(setPayroll) : null);
+  useFallbackRefresh(loadPayroll, { intervalMs: 60000 });
+  useEffect(() => {
+    if (!hrLevel) return undefined;
+    const again = () => { hrApi.lineChanges().then(setPayroll); };
+    again();
+    window.addEventListener(CHANGED_EVENT, again);
+    return () => window.removeEventListener(CHANGED_EVENT, again);
+  }, [hrLevel]);
+  const payrollWaiting = payroll?.pending?.length ?? 0;
   const ref = useRef(null);      // the trigger, in the header
   const popRef = useRef(null);   // the panel, portalled to <body>
   // ── This device's standing to be buzzed ─────────────────────────────────
@@ -213,7 +227,7 @@ function NotificationBell() {
     document.addEventListener('mousedown', h);
     // The `g n` chord. The bar cannot call in — the centres are passed to it as
     // children — so it broadcasts, the same idiom `ci-chat-open` already uses.
-    const openMe = () => { setOpen(true); loadPersonal(); };
+    const openMe = () => { setOpen(true); loadPersonal(); window.dispatchEvent(new CustomEvent(CHANGED_EVENT)); };
     window.addEventListener('ci-notifications-open', openMe);
     return () => {
       document.removeEventListener('mousedown', h);
@@ -294,7 +308,7 @@ function NotificationBell() {
   const completed = d?.closed_today?.jobs > 0
     ? [{ text: `${d.closed_today.jobs} job${d.closed_today.jobs > 1 ? 's' : ''} closed today — ${d.closed_today.cartons.toLocaleString('en-IN')} cartons to FG` }]
     : [];
-  const approvalsCount = pend.xs.length + pend.mgt.length + (acksMrp ? mrpWait.open : 0);
+  const approvalsCount = pend.xs.length + pend.mgt.length + (acksMrp ? mrpWait.open : 0) + payrollWaiting;
   const attention = inbox.unread + approvalsCount;
 
   const Group = ({ title, tone, icon: Icon, items, to }) => (
@@ -388,6 +402,8 @@ function NotificationBell() {
                 </div>
               );
             })()}
+
+            <BellChanges data={payroll} onOpen={to => { nav(to); setOpen(false); }} onDone={() => { loadPersonal(); }} />
 
             {/* Fluence MRP updates — a customer's own login changed an MRP; it stays
                 here until someone in management acknowledges it ("I have read it"). */}
@@ -506,6 +522,7 @@ function NotificationBell() {
         tone={rung({ mentioned: false, waiting: approvalsCount })}
         title={[
           pend.xs.length + pend.mgt.length > 0 ? `${plural(pend.xs.length + pend.mgt.length, 'approval')} waiting on you` : null,
+          payrollWaiting > 0 ? `${plural(payrollWaiting, 'payroll change')} to approve` : null,
           acksMrp && mrpWait.open > 0 ? `${plural(mrpWait.open, 'Fluence MRP update')} to acknowledge` : null,
           inbox.unread > 0 ? plural(inbox.unread, 'unread notification') : null,
           critical.length > 0 ? plural(critical.length, 'critical plant alert') : null,
@@ -950,7 +967,9 @@ export default function AppLayout() {
   // nothing of the plant: no messenger, no bell, no floor figures — and asks the
   // server for none of them (it would refuse: server/src/access.js).
   const outside = isFluenceOnly(user);
-  const shellActions = outside ? null : <><ChatDock /><NotificationBell /></>;
+  // The HR level this login holds (asked below), or null: the HR menu item and the bell's payroll changes.
+  const [hrLevel, setHrLevel] = useState(null);
+  const shellActions = outside ? null : <><ChatDock /><NotificationBell hrLevel={hrLevel} /></>;
   // Poll the floor total only where the desktop rail (which polls it itself)
   // is not mounted — one clock per shell, never two.
   const floorTotal = useFloorTotal(tier !== 'desktop' && !outside);
@@ -996,7 +1015,6 @@ export default function AppLayout() {
   // else paints from `user` alone, and the item simply appears when the answer is in.
   // A 403 — the usual answer — or any failure means none, and the item stays hidden. A
   // customer's own login is never asked: it reaches nothing of the plant (access.js).
-  const [hrLevel, setHrLevel] = useState(null);
   useEffect(() => {
     let live = true;
     currentUser().then(u => {

@@ -139,6 +139,9 @@ import { STATUS_WORD, paymentTotals } from '../hr/payment-status.js';
 import { applyWithImpact, ensureRun, finaliseRun, recalcRun, totalsOf, unfinaliseRun } from '../hr/runs.js';
 import { assertPayVisible, canSeePay, canSeePerson, hiddenIds, restricted } from '../hr/privacy.js';
 import { monthlySchedule } from '../hr/monthly-report.js';
+import {
+  canDecide, cancelSendBack, changesOfRun, closeForDraft, decideLineChange, decidedForMe, liveChange, pendingChanges, saveReopened, sendBackLine,
+} from '../hr/line-changes.js';
 import { finIsPaidFromChoice, finOffersPaidFrom } from '../finance-hr-setup.js';
 import { finHrAfter } from '../finance-hr-feed.js';
 import { monthAdvances } from '../hr/month-advances.js';
@@ -1468,6 +1471,7 @@ async function runResponse(req, res, next) {
       missing: await peopleWithoutInputs(q, run.id, month),
       imports: importViews,
       pending_import: pendingImport,
+      line_changes: await changesOfRun(q, run.id, ex),
       carried_forward: await carriedInto(q, month, ex),
       month_advances: await monthAdvances(q, run.id, month, ex),
     });
@@ -1514,6 +1518,83 @@ function inputChanges(before, after) {
   return changes;
 }
 
+// A stored (or patched) input as UPSERT_INPUTS takes it.
+function inputRowOf(personId, from) {
+  const row = { person_id: personId, source_row_id: from.source_row_id ?? null, advance_mode: from.advance_mode ?? 'total',
+    include: from.include !== false, remarks: from.remarks ?? null, paid_separately_note: from.paid_separately_note ?? null };
+  for (const c of INPUT_NUMBERS) row[c] = from[c] ?? null;
+  return row;
+}
+
+// ── One person sent back, not the whole month (owner's request 2026-12-16; hr/line-changes.js) ──────────────
+// POST …/lines/:personId/send-back {reason} and …/send-back/cancel: accounts and up, a submitted or approved month. The
+// correction itself is the ordinary PUT …/inputs/:personId. GET /hr/line-changes is what the bell shows: the changes
+// waiting (to an HR admin) and the answers to one's own. POST /hr/line-changes/:id/decide {action, note?}: HR admin.
+r.post('/hr/runs/:month/lines/:personId/send-back', requireHr('accounts'), async (req, res, next) => {
+  try {
+    const month = monthOf(req.params.month);
+    const personId = idOf(req.params.personId, 'Person');
+    assertPayVisible(req, personId);
+    const reason = textOf(bodyOf(req).reason, 'The reason', 400);
+    if (!reason) throw bad('Say why this person is being sent back: the reason is kept with the change');
+    res.json(await tx(async (qc) => {
+      const run = await lockRunOf(qc, month);
+      await refuseClosedMonth(qc, month, 'corrected');
+      const [before] = await qc(
+        `SELECT id, ${INPUT_EXACT} FROM hr.run_inputs WHERE run_id = $1 AND person_id = $2 FOR UPDATE`, [run.id, personId]);
+      if (!before) throw fail(404, `This person is not in ${monthLabel(month)}`);
+      const change = await sendBackLine(qc, req, { run, personId, reason, before: { ...inputRowOf(personId, before), source: before.source } });
+      return { id: change.id, person_id: personId, status: change.status };
+    }));
+  } catch (e) { next(e); }
+});
+
+r.post('/hr/runs/:month/lines/:personId/send-back/cancel', requireHr('accounts'), async (req, res, next) => {
+  try {
+    const month = monthOf(req.params.month);
+    const personId = idOf(req.params.personId, 'Person');
+    assertPayVisible(req, personId);
+    res.json(await tx(async (qc) => {
+      const run = await lockRunOf(qc, month);
+      const change = await liveChange(qc, run.id, personId);
+      if (!change) throw fail(409, 'This person is not sent back', 'LINE_CHANGE_STATE');
+      const done = await cancelSendBack(qc, req, { run, change });
+      return { id: done.id, person_id: personId, status: done.status };
+    }));
+  } catch (e) { next(e); }
+});
+
+r.get('/hr/line-changes', requireHr('viewer'), async (req, res, next) => {
+  try {
+    const decide = canDecide(req);
+    res.json({
+      can_decide: decide,
+      pending: decide ? await pendingChanges(q, hiddenIds(req)) : [],
+      decided: await decidedForMe(q, userIdOf(req), hiddenIds(req)),
+    });
+  } catch (e) { next(e); }
+});
+
+r.post('/hr/line-changes/:id/decide', requireHr('admin'), async (req, res, next) => {
+  try {
+    const id = idOf(req.params.id, 'Change');
+    const body = bodyOf(req);
+    const action = choiceOf(body.action, ['approve', 'reject'], 'action');
+    const note = textOf(body.note, 'The note', 400);
+    res.json(await tx(async (qc) => {
+      const [at] = await qc(`SELECT r.month FROM hr.line_changes c JOIN hr.runs r ON r.id = c.run_id WHERE c.id = $1`, [id]);
+      if (!at) throw notFound('Change');
+      const run = await lockRunOf(qc, at.month);             // the run first, as every run write does
+      const [change] = await qc(`SELECT * FROM hr.line_changes WHERE id = $1 FOR UPDATE`, [id]);
+      const done = await decideLineChange(qc, req, {
+        run, change, action, note,
+        restore: () => qc(UPSERT_INPUTS, [run.id, change.before.source ?? 'manual', userIdOf(req), jsonForPg([inputRowOf(change.person_id, change.before)])]),
+      });
+      return { id, person_id: change.person_id, month: run.month, status: done.status, left_unapproved: done.left_unapproved };
+    }));
+  } catch (e) { next(e); }
+});
+
 // The entry sheet's routes are open to accounts too (owner, 2026-11-14), never for a person hidden from the login.
 r.put('/hr/runs/:month/inputs/:personId', requireHr('accounts'), async (req, res, next) => {
   try {
@@ -1534,6 +1615,19 @@ r.put('/hr/runs/:month/inputs/:personId', requireHr('accounts'), async (req, res
       // A draft or a SUBMITTED month (owner's request 2026-11-04: one person's inputs are fixed without sending the
       // whole month back). In a submitted month only this person's line is worked out again, under the frozen
       // policy, and their approval for payment — if given — is undone, since the amount it approved has moved.
+      // A person sent back on their own (2026-12-16, hr/line-changes.js) is corrected in a submitted or approved month.
+      const change = run.status === 'submitted' || run.status === 'approved' ? await liveChange(qc, run.id, personId) : null;
+      if (change) {
+        const [cur] = await qc(
+          `SELECT id, ${INPUT_EXACT} FROM hr.run_inputs WHERE run_id = $1 AND person_id = $2 FOR UPDATE`, [run.id, personId]);
+        if (!cur) throw notFound('Person');
+        const row = inputRowOf(personId, { ...cur, ...patch });
+        await saveReopened(qc, req, {
+          run, change, after: row, changes: inputChanges(change.before, row), reason,
+          write: () => qc(UPSERT_INPUTS, [run.id, 'manual', userId, jsonForPg([row])]),
+        });
+        return run.id;
+      }
       const submitted = run.status === 'submitted';
       if (run.status !== 'draft' && !submitted) throw runLocked(month, run.status);
       refuseLockedInputs(run, month);
@@ -1768,6 +1862,7 @@ r.post('/hr/runs/:month/send-back', requireHr('accounts'), async (req, res, next
           WHERE id = $1
           RETURNING *`, [locked.id, userId, reason]);
       await hrAudit(qc, req, 'run', locked.id, 'send_back', { month, from: locked.status, reason });
+      await closeForDraft(qc, req, locked);
       // Back in draft the amounts can change, so every line approval of the run is undone (each audited). No line of
       // a run with paid lines can be sent back (refused above), so none of these is a paid line.
       const undone = await qc(
@@ -2259,6 +2354,9 @@ r.post('/hr/runs/:month/lines/approval', requireHr('approver'), async (req, res,
         throw fail(409, `${monthLabel(month)} is still a draft: submit it first, then approve people for payment — `
           + 'a draft can still be recalculated, so its amounts are not fixed yet', 'RUN_NOT_APPROVED', { status: run.status });
       }
+      const live = new Map((target === 'approved' ? await qc(
+        `SELECT person_id, status FROM hr.line_changes WHERE run_id = $1 AND status IN ('open', 'pending')`, [run.id]) : [])
+        .map((c) => [c.person_id, c.status]));
       const lines = await qc(
         `SELECT id, person_id, payment_status, approval_status, approved_by, approved_at, approval_note,
                 payable::text AS payable
@@ -2273,6 +2371,11 @@ r.post('/hr/runs/:month/lines/approval', requireHr('approver'), async (req, res,
         const line = byPerson.get(id);
         if (!line) { skipped.push({ person_id: id, reason: `No line for this person in ${monthLabel(month)}` }); continue; }
         if (line.approval_status === target) { unchanged.push(id); continue; }
+        if (live.has(id)) {
+          skipped.push({ person_id: id, reason: live.get(id) === 'open' ? 'Sent back and being corrected'
+            : 'A change is waiting for the MD: approve or reject the change first' });
+          continue;
+        }
         if (target === 'approved') {
           const due = line.payable === null ? null : paiseOf(line.payable);
           if (due === null || due < 0n) { skipped.push({ person_id: id, reason: 'Nothing to pay on this line' }); continue; }
@@ -2322,6 +2425,7 @@ r.post('/hr/runs/:month/lines/approval', requireHr('approver'), async (req, res,
 // to, reason, reference, paid_on, batch_no, pay_channel, amount }. Viewer and up: the same people who read the register.
 const HISTORY_WORD = {
   approve: 'approved', unapprove: 'approval undone', payment_status: 'payment status', payment: 'payment', batch: 'paid in a batch',
+  send_back: 'sent back for correction', change: 'entries corrected', approve_change: 'change approved', reject_change: 'change rejected', cancel: 'send-back closed',
 };
 
 r.get('/hr/runs/:month/lines/:personId/history', requireHr('viewer'), async (req, res, next) => {
@@ -2340,6 +2444,7 @@ r.get('/hr/runs/:month/lines/:personId/history', requireHr('viewer'), async (req
            OR (a.entity = 'payment_batch' AND a.action = 'create' AND (a.detail->>'run_id') = $2
                AND jsonb_typeof(a.detail->'person_ids') = 'array' AND (a.detail->'person_ids') @> to_jsonb(ARRAY[$3::int])
                AND a.detail->>'via' IS DISTINCT FROM 'lines/status')
+           OR (a.entity = 'line_change' AND a.detail->>'run_id' = $2 AND a.detail->>'person_id' = $3::int::text)
         ORDER BY a.id`, [String(line.id), String(line.run_id), personId]);
     res.json(rows.map((a) => {
       const d = a.detail && typeof a.detail === 'object' ? a.detail : {};

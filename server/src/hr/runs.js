@@ -612,11 +612,15 @@ async function withFamily(qc, scope) {
   return [...new Set([...scope, ...rows.map((r) => r.id)])].sort((a, b) => a - b);
 }
 
-export async function recalcRun(qc, run, { personIds, submitted = false } = {}) {
+// The people whose pay is worked out together with these: main accounts and their sub-accounts.
+export const familyOf = (qc, personIds) => withFamily(qc, idsOf(personIds));
+
+// reopened: one person sent back out of a submitted or approved month (hr/line-changes.js), worked out as `submitted` is.
+export async function recalcRun(qc, run, { personIds, submitted = false, reopened = false } = {}) {
   const runId = runIdOf(run);
   let scope = await withFamily(qc, personIds === undefined || personIds === null ? null : idsOf(personIds));
   const locked = await lockRun(qc, runId);
-  const inSubmitted = submitted && locked.status === 'submitted' && scope !== null;
+  const inSubmitted = scope !== null && (((submitted || reopened) && locked.status === 'submitted') || (reopened && locked.status === 'approved'));
   if (locked.status !== 'draft' && !inSubmitted) throw fail(409, 'RUN_LOCKED', 'Run is not a draft');
 
   if (inSubmitted) {
@@ -749,6 +753,13 @@ export async function finaliseRun(qc, run, req) {
   );
   if (open) {
     throw fail(409, 'PREVIOUS_MONTH_OPEN', `Finalise ${open.month} first: it is still ${open.status}`, { month: open.month });
+  }
+
+  // Nobody may still be sent back, or waiting for the MD's answer, when the month is closed (hr/line-changes.js).
+  const live = await qc(`SELECT person_id, status FROM hr.line_changes WHERE run_id = $1 AND status IN ('open', 'pending') ORDER BY person_id`, [locked.id]);
+  if (live.length) {
+    throw fail(409, 'LINE_CHANGES_LIVE', `${live.length === 1 ? '1 person is' : `${live.length} people are`} sent back or waiting for a change to be `
+      + `approved in ${locked.month}: finish ${live.length === 1 ? 'that' : 'those'} before finalising`, { person_ids: live.map((l) => l.person_id) });
   }
 
   const people = (await qc(
@@ -1065,7 +1076,9 @@ export async function refreshPersonLine(qc, req, month, personId, why) {
 // the list of what would change, and the transaction rolls back, so nothing changes; with a remark it goes ahead and
 // the remark is audited with the list. A change that only moves the draft month being entered needs nothing.
 // Locks the open runs (ascending month) before `apply` locks any person or loan row: the run → people order.
-export async function applyWithImpact(qc, req, { personIds, month, remark = null, what = 'This change' }, apply) {
+// approved: the change has its own approval (one person sent back, hr/line-changes.js: the MD approves or rejects it), so it
+// is not asked for here; what it moves is audited all the same.
+export async function applyWithImpact(qc, req, { personIds, month, remark = null, what = 'This change', approved = false }, apply) {
   const ids = [...new Set([].concat(personIds ?? []).map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
   if (typeof month !== 'string' || !MONTH.test(month) || !ids.length) return { result: await apply(), impact: [] };
   const runs = await qc(
@@ -1106,18 +1119,18 @@ export async function applyWithImpact(qc, req, { personIds, month, remark = null
     // Only an HR approver (or admin) can approve it (owner, 2026-11-14: "yes" to restricting it to approvers). Anyone
     // else sees the same list, with can_approve false, and the change is not made; a remark from them is refused.
     const canApprove = levelAtLeast(req.hr?.level, 'approver');
-    if (remark && !canApprove) {
+    if (remark && !canApprove && !approved) {
       throw fail(403, 'IMPACT_NEEDS_APPROVER', `${what} changes payroll already worked out for ${label(month)}: `
         + 'only an HR approver can approve that, so nothing was changed. Ask an approver to make this change',
       { what, month, impact: needs.map(named), paid_unchanged: paid.map(named), can_approve: false });
     }
-    if (!remark) {
+    if (!remark && !approved) {
       throw fail(409, 'IMPACT_NEEDS_APPROVAL', `${what} changes payroll already worked out for ${label(month)}`
         + `${needs.some((x) => x.month > month) ? ' and the months after it' : ''}: check what moves, give a remark and approve it to go ahead`,
       { what, month, impact: needs.map(named), paid_unchanged: paid.map(named), can_approve: canApprove });
     }
     for (const run of runs.filter((r) => needs.some((x) => x.month === r.month))) {
-      await hrAudit(qc, req, 'run', run.id, 'impact_approved', {
+      await hrAudit(qc, req, 'run', run.id, approved ? 'impact_of_line_change' : 'impact_approved', {
         month: run.month, changed_month: month, what, remark, people: needs.filter((x) => x.month === run.month),
       });
     }

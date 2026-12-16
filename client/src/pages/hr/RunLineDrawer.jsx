@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { Button, Checkbox, ConfirmDialog, Field, Input, Modal, Select, Textarea, useToast } from '../../components/ui.jsx';
 import { fmt } from '../../api.js';
+import { ChangePill, ChangeTable, DecideButtons } from './lineChanges.jsx';
 import { hrApi, hrRestricted, inr2, levelAtLeast, monthLabel } from '../../lib/hr.js';
 import { InlineError, StatusPill, parseNum, refusalText } from './PersonDrawer.jsx';
 import PayStaffModal, { PersonLedger } from './PayStaffModal.jsx';
@@ -373,7 +374,10 @@ export function ApprovalPill({ line }) {
 
 const HISTORY_TO = { approved: 'Approved for payment', unapproved: 'Approval undone', paid: 'Marked paid', pending: 'Marked unpaid',
   on_hold: 'Put on hold', failed: 'Payment failed', reversed: 'Payment reversed' };
+const CHANGE_TEXT = { send_back: 'Sent back for correction (only this person)', change: 'Entries corrected', approve_change: 'Change approved',
+  reject_change: 'Change rejected, entries put back', cancel: 'Send-back closed' };
 function historyText(h) {
+  if (CHANGE_TEXT[h.action]) return CHANGE_TEXT[h.action];
   if (h.action === 'batch') return 'Paid in a payment batch';
   if (h.action === 'payment_status' && h.to === 'on_hold' && h.from === 'on_hold') return 'Hold reason changed';
   if (h.action === 'payment_status' && h.to === 'pending' && h.from === 'on_hold') return 'Hold released';
@@ -937,18 +941,90 @@ function LoanHolds({ month, run, personId, level, version, onChanged }) {
   );
 }
 
+// ── Send back only this person (2026-12-16) ─────────────────────────────────
+// A submitted or approved month: this person alone is opened for correction, the rest of the month stays as it is.
+function SendBackBox({ month, personId, status, line, change, level, onChanged }) {
+  const toast = useToast();
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const run = async (what, said) => {
+    setBusy(true); setError('');
+    try { await what(); toast.success(said); setAsking(false); setReason(''); await onChanged?.(); }
+    catch (e) { setError(refusalText(e)); } finally { setBusy(false); }
+  };
+  const box = 'mb-2.5 rounded-2xl border px-3 py-2.5 text-xs font-medium';
+  if (change?.status === 'open') {
+    return (
+      <div className={`${box} border-amber-200 bg-amber-50 text-amber-950`}>
+        <p><b>Only this person is sent back</b> by {change.opened_by_name || 'someone'}: “{change.reason}”. Correct the fields below and save.
+          {level === 'admin' ? ' Your change stands at once.' : ' The MD is then asked to approve it.'} They cannot be paid until this is finished.</p>
+        <InlineError message={error} />
+        <Button className="mt-2" size="sm" variant="secondary" disabled={busy}
+          onClick={() => run(() => hrApi.cancelSendBackLine(month, personId), 'Send-back cancelled. Nothing was changed')}>Cancel send-back</Button>
+      </div>
+    );
+  }
+  if (change?.status === 'pending') {
+    return (
+      <div className={`${box} border-violet-200 bg-violet-50 text-violet-950`}>
+        <p><b>Waiting for the MD to approve</b> this change by {change.changed_by_name || 'someone'}: “{change.change_reason}”. They cannot be paid until then.</p>
+        <ChangeTable change={change} />
+        {level === 'admin' && <div className="max-w-xs"><DecideButtons change={change} onDone={async res => {
+          toast.success(res?.status === 'approved' ? 'Change approved' : 'Change rejected. The entries are back as they were');
+          if (res?.left_unapproved?.length) toast.info('The pay is not what was approved before: approve it for payment again');
+          await onChanged?.();
+        }} /></div>}
+      </div>
+    );
+  }
+  const last = change && (change.status === 'approved' || change.status === 'rejected') && (
+    <p className="mb-1.5">Last change {change.status} by {change.decided_by_name || 'the MD'}{change.decision_note ? `: “${change.decision_note}”` : ''}.</p>
+  );
+  const frozen = `${box} border-[#1D1D1F]/[0.06] bg-white/55 text-[#6E6E73]`;
+  if (status === 'finalised') return <div className={frozen}>{last}<p>The month is finalised. Unlock the month first, then send back only this person. Nobody else is sent back.</p></div>;
+  if (!levelAtLeast(level, 'accounts')) return <div className={frozen}>{last}<p>View only. Your HR access level can read the run but not change it.</p></div>;
+  if (line?.payment_status === 'paid') return <div className={frozen}>{last}<p>Already marked paid. Mark this line unpaid before sending the person back.</p></div>;
+  return (
+    <div className={frozen}>
+      {last}
+      {!asking ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-[200px] flex-1">The run is {status}. To change this person’s entries, send back only them. The rest of the list stays {status}.</p>
+          <Button size="sm" onClick={() => setAsking(true)}>Send back only this person</Button>
+        </div>
+      ) : (
+        <div data-ci-form>
+          <Field label="Why this person is sent back" required>
+            <Textarea value={reason} maxLength={400} onChange={e => { setReason(e.target.value); setError(''); }} />
+          </Field>
+          <InlineError message={error} />
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" disabled={busy || !reason.trim()} onClick={() => run(() => hrApi.sendBackLine(month, personId, reason.trim()), 'Sent back. Only this person can now be changed')}>Send back</Button>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => { setAsking(false); setError(''); }}>Cancel</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ── The drawer ──────────────────────────────────────────────────────────────
 
 export default function RunLineDrawer({
   month, run, personId, person = null, line = null, input = null, channelLabel = c => c || '',
   level, variance = null, prevMonth = null, loadPrevious = null, people = null, channels = null, onClose, onChanged,
+  change = null,    // this person's latest send-back in the month (GET /hr/runs/:month line_changes), or null
   carried = null,   // short pay carried in from last month (GET /hr/runs/:month carried_forward), or null
 }) {
   const toast = useToast();
   const status = run?.status || 'draft';
   // A submitted month stays editable one person at a time (2026-11-04): the save works out only this line again and
-  // undoes this person's approval for payment. Approved and finalised months are locked.
-  const canEdit = levelAtLeast(level, 'operator') && (status === 'draft' || status === 'submitted');
+  // undoes this person's approval for payment. In a submitted or approved month anyone from accounts up can send back
+  // just this person and correct them (2026-12-16). A finalised month is locked.
+  const reopened = (status === 'submitted' || status === 'approved') && (change?.status === 'open' || change?.status === 'pending');
+  const canEdit = levelAtLeast(level, 'accounts') && (status === 'draft' || reopened) || (levelAtLeast(level, 'operator') && status === 'submitted');
   const canPay = levelAtLeast(level, 'accounts');
   const [ledgerVersion, setLedgerVersion] = useState(0);
   const [ledger, setLedger] = useState(null);
@@ -1010,7 +1086,8 @@ export default function RunLineDrawer({
     setTried(false);
     setLedgerVersion(v => v + 1);
     toast.success(input
-      ? (status === 'submitted' && shown?.approval_status === 'approved' ? 'Inputs saved — the line is recalculated; approve it again' : 'Inputs saved — the line is recalculated')
+      ? reopened ? (level === 'admin' ? 'Saved. The change stands' : 'Saved. The MD has been asked to approve this change')
+      : (status === 'submitted' && shown?.approval_status === 'approved' ? 'Inputs saved — the line is recalculated; approve it again' : 'Inputs saved — the line is recalculated')
       : 'Added to this month’s run');
     onChanged?.();
   };
@@ -1046,7 +1123,7 @@ export default function RunLineDrawer({
   // The history is read again when the line's decisions change (a reload after an action) or after a mark here.
   const [historyBump, setHistoryBump] = useState(0);
   const historyVersion = [line?.approval_status, line?.approved_at, line?.payment_status, line?.paid_at, line?.held_at,
-    line?.hold_reason, historyBump].join('|');
+    line?.hold_reason, change?.id, change?.status, change?.changed_at, historyBump].join('|');
   const slipHref = `/hr/payslips/${month}?person_ids=${encodeURIComponent(String(personId))}`;
 
   return createPortal(
@@ -1066,6 +1143,7 @@ export default function RunLineDrawer({
                 {notInRun && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">Not in this run</span>}
                 {(payOpen || shown?.payment_status === 'on_hold') && shown && <PaymentPill status={shown.payment_status || 'pending'} reason={shown.hold_reason} />}
                 {approvable && shown && <ApprovalPill line={shown} />}
+                <ChangePill change={change} />
               </div>
               <p className="truncate text-[11px] text-[#6E6E73]">{monthLabel(month)}{sub ? ` · ${sub}` : ''}</p>
             </div>
@@ -1118,14 +1196,15 @@ export default function RunLineDrawer({
                 {input.source === 'manual' ? 'Typed by hand' : 'From the sheet'}
               </span>
             )}>
-              {!canEdit && (
+              {status === 'draft' && !canEdit && (
                 <p className="mb-2.5 rounded-2xl border border-[#1D1D1F]/[0.06] bg-white/55 px-3 py-2 text-xs font-medium text-[#6E6E73]">
-                  {status !== 'draft' && status !== 'submitted'
-                    ? `Inputs are frozen — the run is ${status}. A change needs the run sent back to draft.`
-                    : 'View only — your HR access level can read the run but not change it.'}
+                  View only. Your HR access level can read the run but not change it.
                 </p>
               )}
-              {canEdit && status === 'submitted' && (
+              {status !== 'draft' && input && (reopened || !canEdit) && (
+                <SendBackBox month={month} personId={personId} status={status} line={shown} change={change} level={level} onChanged={onChanged} />
+              )}
+              {canEdit && status === 'submitted' && !reopened && (
                 <p className="mb-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
                   The month is submitted. Saving works out only this person’s pay again — the rest of the month is untouched
                   {shown?.approval_status === 'approved' ? ', and their approval for payment is undone, to approve again' : ''}.

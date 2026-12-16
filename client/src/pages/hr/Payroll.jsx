@@ -74,6 +74,7 @@ import { ChannelsPanel } from './Settings.jsx';
 import MonthCompare from './MonthCompare.jsx';
 import PayoutExport from './PayoutExport.jsx';
 import PayslipModal from './PayslipModal.jsx';
+import { CHANGED_EVENT, ChangePill } from './lineChanges.jsx';
 import RunLineDrawer, {
   APPROVAL_STATUS, ApprovalPill, approvalOf, approvalTitle, batchText, FlagDots, LEVEL_META, MONTH_RE, PAYMENT_STATUS, PaymentPill, flagLabel, flagsOf, levelOf, list, paiseOf, plantMonth,
   plantToday, plural, qtyText, shiftMonth, useDefaultMonth, sumPaise, sumQty, whenText,
@@ -636,6 +637,7 @@ export default function Payroll({ level }) {
         serverPending: d?.pending_import && typeof d.pending_import === 'object' ? d.pending_import : null,
         unresolved: Number(dash?.exceptions?.unresolved_import_rows) || 0,
         payHidden: list(d?.pay_hidden_people),   // a restricted login: people shown by name only, no pay
+        lineChanges: list(d?.line_changes),      // one person sent back, or waiting for the MD
         carried: list(d?.carried_forward),       // short last month: carried into this month (server carriedInto)
         monthAdvances: d?.month_advances && typeof d.month_advances === 'object' ? d.month_advances : null,
       });
@@ -645,6 +647,10 @@ export default function Payroll({ level }) {
     }
   }, [month]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {                        // approved or rejected from the bell while this list is open
+    window.addEventListener(CHANGED_EVENT, load);
+    return () => window.removeEventListener(CHANGED_EVENT, load);
+  }, [load]);
 
   const here = detail?.month === month ? detail : null;
   const run = here?.run ?? null;
@@ -922,6 +928,15 @@ export default function Payroll({ level }) {
   const [drawer, setDrawer] = useState(null);
   const drawerKey = useRef(0);
   const openDrawer = useCallback(id => setDrawer({ id: String(id), key: ++drawerKey.current }), []);
+  // One person sent back or waiting for the MD (2026-12-16), by person.
+  const changeBy = useMemo(() => new Map(list(here?.lineChanges).map(c => [String(c.person_id), c])), [here]);
+  // ?person=ID (a payroll-change notification) opens that person once the month is here, then leaves the address.
+  const askedPerson = params.get('person');
+  useEffect(() => {
+    if (!askedPerson || !run) return;
+    if (/^\d+$/.test(askedPerson)) openDrawer(askedPerson);
+    setParams(p => { const n = new URLSearchParams(p); n.delete('person'); return n; }, { replace: true });
+  }, [askedPerson, run, openDrawer, setParams]);
   const [variance, setVariance] = useState({ key: null, map: new Map() });
   const varianceKey = `${month}:${version}`;
   useEffect(() => {
@@ -1072,8 +1087,8 @@ export default function Payroll({ level }) {
           ? <span className="whitespace-nowrap text-[11px] font-bold text-[#515154]">{r.approvedN} approved</span>
           : (
             <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-              <ApprovalPill line={r.line} />
-              {approvable && canApprove && r.approval !== 'approved' && owes(r.line) && (
+              {LIVE_CHANGE.has(changeBy.get(String(r.id))?.status) ? <ChangePill change={changeBy.get(String(r.id))} /> : <ApprovalPill line={r.line} />}
+              {approvable && canApprove && r.approval !== 'approved' && owes(r.line) && !LIVE_CHANGE.has(changeBy.get(String(r.id))?.status) && (
                 <button type="button" disabled={rowBusy === r.id} onClick={e => { e.stopPropagation(); approveOne(r); }}
                   title={`Approve ${r.name} for payment`}
                   className="rounded-full bg-[#007AFF] px-2.5 py-0.5 text-[11px] font-bold text-white hover:bg-[#0064D2] disabled:opacity-50">
@@ -1100,7 +1115,7 @@ export default function Payroll({ level }) {
           </span>
         ) : <FlagDots flags={r.flags} />) },
     ];
-  }, [openDrawer, showPaidSep, approvable, canApprove, rowBusy, approveOne, canPay, final, channels, load, peopleById]);
+  }, [openDrawer, showPaidSep, approvable, canApprove, rowBusy, approveOne, canPay, final, channels, load, peopleById, changeBy]);
 
   // ── Export: every component in its own column; grouped views export one section per group ──
   const exportSpec = useCallback(sorted => {
@@ -1835,7 +1850,7 @@ export default function Payroll({ level }) {
               <AdvancesList rows={advancesPaid.rows} total={advancesPaid.total} channelLabel={channelLabel}
                 pending={!lines.length} month={month} search={q} showSplit={advancesPaid.hasPayStaff} />
             )}
-            <PersonCards rows={filtered} approvable={approvable} canApprove={canApprove} canOperate={canOperate} canSelect={canPay}
+            <PersonCards changeBy={changeBy} rows={filtered} approvable={approvable} canApprove={canApprove} canOperate={canOperate} canSelect={canPay}
               selected={selected} onToggle={toggleRow} onRange={selectRange} onApprove={approveOne}
               onUndo={r => setDialog({ kind: 'approval', action: 'unapprove', only: [r] })} busyId={rowBusy} onOpen={openDrawer}
               showPaidSep={showPaidSep} search={q} onSearch={setQ} loansBy={loansBy}
@@ -2062,7 +2077,7 @@ export default function Payroll({ level }) {
       {drawer && (
         <RunLineDrawer key={drawer.key} month={month} run={run} personId={drawer.id}
           person={drawerPerson} line={linesById.get(drawer.id) ?? null} input={inputsById.get(drawer.id) ?? null}
-          channelLabel={channelLabel} level={level} carried={carriedBy.get(drawer.id) ?? null}
+          channelLabel={channelLabel} level={level} carried={carriedBy.get(drawer.id) ?? null} change={changeBy.get(drawer.id) ?? null}
           variance={variance.key === varianceKey ? variance.map.get(drawer.id) ?? null : null}
           prevMonth={prevMonth} loadPrevious={loadPrevious} people={people} channels={channels}
           onClose={() => setDrawer(null)} onChanged={load} />
@@ -2071,13 +2086,16 @@ export default function Payroll({ level }) {
   );
 }
 
+const LIVE_CHANGE = new Set(['open', 'pending']);
+
 function SendBackDialog({ month, refusal, onClose, onDone }) {
   const [reason, setReason] = useState('');
   return (
     <ActionDialog title={`Send ${monthLabel(month)} back to draft`} confirmLabel="Send back" variant="danger" refusal={refusal}
       disabled={!reason.trim()} onClose={onClose}
       onConfirm={async () => { await hrApi.sendBackRun(month, reason.trim()); await onDone(); }}>
-      <p>The run goes back to draft so its inputs can be changed; whoever prepared it is told why.</p>
+      <p>The <b>whole list</b> goes back to draft so its inputs can be changed; whoever prepared it is told why.</p>
+      <p>To change one person, close this, open their name and choose <b>Send back only this person</b>.</p>
       <Field label="Why it is going back" required>
         <Textarea value={reason} onChange={e => setReason(e.target.value)} />
       </Field>

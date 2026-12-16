@@ -23,7 +23,7 @@ const MIGRATION = fileURLToPath(new URL('../../supabase/migrations/2026101612000
 const HOLD = fileURLToPath(new URL('../../supabase/migrations/20261018120000_hr_payment_hold.sql', import.meta.url));
 
 // Every hr table, in catalogue (C collation) order.
-const TABLES = ['access', 'access_hidden', 'adjustments', 'advance_sheet_lines', 'advance_sheets', 'advance_txns', 'audit_log', 'column_maps', 'import_batches', 'import_rows',
+const TABLES = ['access', 'access_hidden', 'adjustments', 'advance_sheet_lines', 'advance_sheets', 'advance_txns', 'audit_log', 'column_maps', 'import_batches', 'import_rows', 'line_changes',
   'loan_holidays', 'loan_txns', 'loans', 'pay_channels', 'pay_setups', 'payment_batches', 'people', 'person_aliases',
   'run_inputs', 'run_lines', 'runs', 'settings'];
 
@@ -90,7 +90,7 @@ describe('the hr schema on a real Postgres', {
     triggers: await db.q(`
       SELECT t.tgname, pg_get_triggerdef(t.oid) AS def
         FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
-       WHERE n.nspname = 'hr' AND NOT t.tgisinternal ORDER BY 1`),
+       WHERE n.nspname = 'hr' AND NOT t.tgisinternal ORDER BY 1, 2`),
     functions: await db.q(`
       SELECT p.proname, pg_get_functiondef(p.oid) AS def, coalesce(p.proacl::text, '') AS acl
         FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'hr' ORDER BY 1`),

@@ -2870,6 +2870,8 @@ ALTER TABLE coas ADD COLUMN IF NOT EXISTS gsm INTEGER;
   await pool.query(migration('20261115120000_hr_sub_account.sql'));
   // HR paid-from / paid-via columns (where the money came from) — 2026-11-21
   await pool.query(migration('20261121090000_hr_paid_from.sql'));
+  // HR: one person sent back out of a submitted / approved month (hr.line_changes) — 2026-12-16
+  await pool.query(migration('20261216120000_hr_line_changes.sql'));
 
   // COA Register — the Drive COA register mirrored in (no link to plant data),
   // and users.coa_download. Idempotent. 2026-10-17

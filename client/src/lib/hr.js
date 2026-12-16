@@ -128,7 +128,25 @@ async function me() {
   return data;
 }
 
+// GET /hr/line-changes — what the notification bell asks: { can_decide, pending, decided }. Quiet, like me(): the bell asks in
+// the background on every screen, so nothing here is ever an error toast. null = this login has no HR (stop asking).
+async function lineChanges() {
+  const none = { can_decide: false, pending: [], decided: [] };
+  try {
+    const token = auth.token;
+    const res = await fetch('/api/hr/line-changes', { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: 'no-store' });
+    if (res.status === 401 || res.status === 403) return null;
+    return res.ok ? await res.json() : none;
+  } catch { return none; }
+}
+
 export const hrApi = {
+  lineChanges,
+  // One person sent back out of a submitted or approved month (2026-12-16) — accounts. The correction is saveRunInput;
+  // the answer to it (approve | reject) is an HR admin's.
+  sendBackLine: (month, personId, reason) => api.post(`/hr/runs/${seg(month)}/lines/${seg(personId)}/send-back`, { reason }),
+  cancelSendBackLine: (month, personId) => api.post(`/hr/runs/${seg(month)}/lines/${seg(personId)}/send-back/cancel`, {}),
+  decideLineChange: (id, action, note) => api.post(`/hr/line-changes/${seg(id)}/decide`, { action, ...(note ? { note } : {}) }),
   // GET /hr/me — viewer. See above.
   me,
 

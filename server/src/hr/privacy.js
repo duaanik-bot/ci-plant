@@ -56,6 +56,8 @@ const ALLOW = [
   // Activate / deactivate a person it can see (2026-11-14).
   // The month's entry sheet (2026-11-14): only people it can see.
   ['PUT', `/hr/runs/${M}/inputs`], ['PUT', `/hr/runs/${M}/inputs/\\d+`], ['POST', `/hr/runs/${M}/inputs/lock`], ['POST', `/hr/runs/${M}/inputs/unlock`],
+  // One person sent back out of a submitted or approved month (2026-12-16); the routes check the person is visible.
+  ['POST', `/hr/runs/${M}/lines/\\d+/send-back`], ['POST', `/hr/runs/${M}/lines/\\d+/send-back/cancel`], ['GET', '/hr/line-changes'],
   ['POST', '/hr/people/for-month'], ['POST', '/hr/people/\\d+/deactivate'], ['POST', '/hr/people/\\d+/activate'], ['DELETE', '/hr/people/\\d+'],
   // A loan's instalment for a month, or from a month on (2026-11-14): only for a person the login can see.
   ['PUT', '/hr/loans/\\d+/month-instalment'],

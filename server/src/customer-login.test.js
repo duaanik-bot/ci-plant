@@ -124,7 +124,7 @@ test('the plant is never told to a customer\'s login, and it joins no plant chat
 test('the shell of a customer\'s login asks the plant for nothing', () => {
   const layout = read('client/src/components/AppLayout.jsx');
   assert.match(layout, /const outside = isFluenceOnly\(user\);/);
-  assert.match(layout, /const shellActions = outside \? null : <><ChatDock \/><NotificationBell \/><\/>;/);
+  assert.match(layout, /const shellActions = outside \? null : <><ChatDock \/><NotificationBell hrLevel=\{hrLevel\} \/><\/>;/);
   assert.equal((layout.match(/actions=\{shellActions\}/g) || []).length, 3, 'phone, tablet and desktop shells');
   assert.match(layout, /useFloorTotal\(tier !== 'desktop' && !outside\)/);
   // One Fluence module in the rail — no second Kit Studio entry.

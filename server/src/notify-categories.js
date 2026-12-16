@@ -116,6 +116,9 @@ const OF_KIND = Object.freeze({
   // like stage_sent_back; the submitted one is strictly an ask, but the approvals list is pinned to the plant's
   // three planning/XS kinds (notify-categories.test.js), so it sits beside its answer. The words never carry an
   // amount (push shows the title on a locked phone), and both link to /hr?tab=payroll&month=YYYY-MM.
+  // One person's payroll entries corrected after submit: the MD approves or rejects it, and the answer back.
+  hr_line_change: 'approvals',
+  hr_line_change_decided: 'decisions',
   hr_run_submitted: 'decisions',
   hr_run_sent_back: 'decisions',
   // A bulk advance sheet sent to management for approval, and management sending it back (routes/hr-ledgers.js).
